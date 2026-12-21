@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# Environment & Secrets
+.env
+*.local
+*.pem
+*.key
+
+# Databases & User Uploads
+*.db
+*.sqlite
+*.sqlite3
+uploads/
+snapshots/
+
+# ML Datasets & Large Weights (track README/configs only)
+ml/datasets/*
+!ml/datasets/README.md
+ml/weights/*.pt
+ml/weights/*.onnx
+ml/weights/*.engine
+ml/weights/*.h5
+ml/weights/*.pth
+ml/runs/
+wandb/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,13 @@
+# Ultralytics YOLO dataset configuration for alcohol container detection
+path: ../datasets/alcohol_containers
+train: images/train
+val: images/val
+test: images/test
+
+names:
+  0: beer_bottle
+  1: beer_can
+  2: wine_bottle
+  3: liquor_bottle
+  4: wine_glass
+  5: cup

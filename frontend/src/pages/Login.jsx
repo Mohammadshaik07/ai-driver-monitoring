@@ -1,0 +1,552 @@
+import React, { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import {
+  Activity,
+  AlertCircle,
+  ArrowRight,
+  Camera,
+  Check,
+  Eye,
+  HeartPulse,
+  Lock,
+  Mail,
+  ShieldCheck,
+  Sparkles,
+  User,
+  Wine
+} from "lucide-react";
+import DisclaimerBanner from "../components/DisclaimerBanner";
+import HighwayBackground from "../components/HighwayBackground";
+import { api, setAuthSession } from "../services/api";
+
+export default function Login({ onAuth, initialMode = "login" }) {
+  const navigate = useNavigate();
+  const [mode, setMode] = useState(initialMode); // login | register
+
+  useEffect(() => {
+    setMode(initialMode);
+    setError("");
+  }, [initialMode]);
+  const [form, setForm] = useState({
+    email: "",
+    password: "",
+    full_name: "",
+    role: "driver",
+    vehicle_id: "",
+    license_number: "",
+    phone: ""
+  });
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  const update = (key) => (e) =>
+    setForm((prev) => ({ ...prev, [key]: e.target.value }));
+
+  const fillDemo = (email, password, role = "driver") => {
+    setMode("login");
+    setError("");
+    setForm((prev) => ({ ...prev, email, password, role }));
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setError("");
+    setLoading(true);
+    try {
+      const res =
+        mode === "login"
+          ? await api.login(form.email, form.password)
+          : await api.register(form);
+      setAuthSession(res.access_token, res.user);
+      onAuth?.(res.user);
+      navigate(res.user.role === "admin" ? "/admin" : "/monitor");
+    } catch (err) {
+      setError(
+        err.message || "Authentication failed. Please ensure the backend server is running."
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const scrollTo = (id) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
+  };
+
+  return (
+    <div className="min-h-screen bg-cockpit-950 text-slate-100">
+      {/* Top Reference-Style Bar */}
+      <header className="sticky top-0 z-40 border-b border-cockpit-700/70 bg-cockpit-950/90 backdrop-blur-xl">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-gradient-to-br from-teal-400 to-teal-600 text-cockpit-950 shadow-glow">
+              <Camera className="h-5 w-5" />
+            </div>
+            <span className="text-base font-extrabold tracking-tight text-white">
+              AI Driver Monitoring
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => scrollTo("modules")}
+              className="hidden rounded-full border border-cockpit-700 bg-cockpit-900/90 px-4 py-2 text-xs font-medium text-slate-200 transition hover:border-teal-400/50 hover:text-white sm:inline-flex"
+            >
+              Safety Modules
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollTo("workflow")}
+              className="hidden rounded-full border border-cockpit-700 bg-cockpit-900/90 px-4 py-2 text-xs font-medium text-slate-200 transition hover:border-teal-400/50 hover:text-white sm:inline-flex"
+            >
+              How It Works
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("register");
+                scrollTo("auth-card");
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full border border-teal-400/40 bg-teal-500/10 px-4 py-2 text-xs font-semibold text-teal-400 transition hover:bg-teal-500/20"
+            >
+              Create Account
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("login");
+                scrollTo("auth-card");
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full bg-teal-500 px-4 py-2 text-xs font-semibold text-white shadow-glow transition hover:bg-teal-400"
+            >
+              Sign In
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Hero Section (Inspired by Reference Layout) */}
+      <section
+        className="relative overflow-hidden border-b border-cockpit-700/60"
+        style={{ position: "relative", minHeight: "calc(100vh - 64px)" }}
+      >
+        {/* Live 60 FPS animated highway & driving vehicle backdrop */}
+        <HighwayBackground />
+
+        <div
+          className="relative z-10 mx-auto grid max-w-7xl items-center gap-10 px-4 py-12 sm:px-6 lg:grid-cols-12 lg:py-16"
+          style={{ position: "relative", zIndex: 10 }}
+        >
+          {/* Left Hero Copy */}
+          <div className="space-y-6 lg:col-span-7">
+            <div className="inline-flex items-center gap-2 rounded-full border border-teal-400/40 bg-teal-500/10 px-3.5 py-1.5 text-xs font-semibold text-teal-400">
+              <Activity className="h-3.5 w-3.5" />
+              <span>AI Video Safety Suite</span>
+            </div>
+
+            <h1 className="text-4xl font-extrabold leading-[1.12] tracking-tight text-white sm:text-5xl lg:text-[54px]">
+              AI Driver Monitoring,
+              <br />
+              Fatigue &amp; Distress:
+              <br />
+              <span className="text-teal-400">
+                Stop Accidents
+                <br />
+                Before They Happen
+              </span>
+            </h1>
+
+            <p className="max-w-xl text-base leading-relaxed text-slate-300">
+              Real-time cabin cameras powered by{" "}
+              <strong className="text-white">MediaPipe Face Mesh</strong> and{" "}
+              <strong className="text-white">YOLOv8 / YOLO11</strong> detect
+              drowsiness cues, visible alcohol containers with erratic sway, and
+              possible unresponsiveness. All on one live dashboard.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => fillDemo("driver@dms.local", "Driver@123", "driver")}
+                className="inline-flex items-center gap-2 rounded-xl bg-teal-500 px-6 py-3 text-sm font-semibold text-white shadow-glow transition hover:bg-teal-400 active:scale-[0.98]"
+              >
+                <Sparkles className="h-4 w-4" />
+                Try Driver Demo
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollTo("modules")}
+                className="inline-flex items-center gap-2 rounded-xl border border-cockpit-600 bg-cockpit-900/70 px-6 py-3 text-sm font-semibold text-slate-100 transition hover:border-teal-400/50 hover:text-white"
+              >
+                Explore Modules
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2 pt-2 text-xs text-slate-300">
+              <span className="inline-flex items-center gap-1.5">
+                <Check className="h-4 w-4 text-teal-400" />
+                Real-time EAR, MAR &amp; Head Pose
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Check className="h-4 w-4 text-teal-400" />
+                Privacy-first (no video stored)
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <Check className="h-4 w-4 text-teal-400" />
+                Explainable safety alerts
+              </span>
+            </div>
+          </div>
+
+          {/* Right White Card (Exact Clean Contrast Style from Reference) */}
+          <div id="auth-card" className="lg:col-span-5">
+            <div className="rounded-3xl bg-[#f4f8f8] p-7 text-slate-900 shadow-card sm:p-8">
+              <div className="mb-5 space-y-1.5">
+                <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">
+                  {mode === "login"
+                    ? "Access live cockpit"
+                    : "Create driver account"}
+                </h2>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-medium text-teal-700">
+                  <span className="inline-flex items-center gap-1">
+                    <Check className="h-3.5 w-3.5" />
+                    Real-time WebSocket AI
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Check className="h-3.5 w-3.5" />
+                    JWT protected access
+                  </span>
+                </div>
+              </div>
+
+              {/* Clean Segmented Toggle */}
+              <div className="mb-5 flex rounded-xl border border-slate-200 bg-white p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("login");
+                    setError("");
+                  }}
+                  className={`flex-1 rounded-lg py-2 text-xs font-bold transition ${
+                    mode === "login"
+                      ? "bg-teal-500 text-white shadow-sm"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("register");
+                    setError("");
+                  }}
+                  className={`flex-1 rounded-lg py-2 text-xs font-bold transition ${
+                    mode === "register"
+                      ? "bg-teal-500 text-white shadow-sm"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  Register
+                </button>
+              </div>
+
+              {error && (
+                <div className="mb-4 flex items-start gap-2 rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{error}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSubmit} className="space-y-3.5">
+                {mode === "register" && (
+                  <>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-slate-700">
+                          Full name <span className="text-rose-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <User className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                          <input
+                            type="text"
+                            required
+                            value={form.full_name}
+                            onChange={update("full_name")}
+                            placeholder="Shaik Mohammad"
+                            className="input-light pl-9"
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-slate-700">
+                          Vehicle ID
+                        </label>
+                        <input
+                          type="text"
+                          value={form.vehicle_id}
+                          onChange={update("vehicle_id")}
+                          placeholder="VEH-104"
+                          className="input-light"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Role chips styled like reference fleet-size buttons */}
+                    <div>
+                      <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                        Account role <span className="text-rose-500">*</span>
+                      </label>
+                      <div className="grid grid-cols-2 gap-2">
+                        {["driver", "admin"].map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => setForm((p) => ({ ...p, role: r }))}
+                            className={`rounded-xl border py-2 text-xs font-bold capitalize transition ${
+                              form.role === r
+                                ? "border-teal-500 bg-teal-500 text-white shadow-sm"
+                                : "border-slate-300 bg-white text-slate-700 hover:border-teal-400"
+                            }`}
+                          >
+                            {r}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </>
+                )}
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Email address <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                    <input
+                      type="email"
+                      required
+                      value={form.email}
+                      onChange={update("email")}
+                      placeholder="driver@dms.local"
+                      className="input-light pl-9"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-slate-700">
+                    Password <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <Lock className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={form.password}
+                      onChange={update("password")}
+                      placeholder="Enter your password"
+                      className="input-light pl-9"
+                    />
+                  </div>
+                </div>
+
+                {mode === "login" && (
+                  <div>
+                    <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                      Quick demo autofill
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          fillDemo("driver@dms.local", "Driver@123", "driver")
+                        }
+                        className="rounded-xl border border-slate-300 bg-white py-2 text-xs font-semibold text-slate-700 transition hover:border-teal-500 hover:text-teal-700"
+                      >
+                        Driver Demo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          fillDemo("admin@dms.local", "Admin@123", "admin")
+                        }
+                        className="rounded-xl border border-slate-300 bg-white py-2 text-xs font-semibold text-slate-700 transition hover:border-teal-500 hover:text-teal-700"
+                      >
+                        Admin Demo
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-teal-500 py-3.5 text-sm font-bold text-white shadow-lg shadow-teal-500/25 transition hover:bg-teal-600 active:scale-[0.98] disabled:opacity-60"
+                >
+                  {loading
+                    ? "Signing in..."
+                    : mode === "login"
+                    ? "Launch Live Monitor"
+                    : "Create Account & Launch"}
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </form>
+
+              <p className="mt-4 text-center text-[11px] text-slate-500">
+                All camera frames are processed in memory &bull; Zero raw video retention.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 3-Module Safety Suite Section */}
+      <section id="modules" className="mx-auto max-w-7xl space-y-8 px-4 py-16 sm:px-6">
+        <div className="max-w-2xl space-y-2">
+          <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-400">
+            Modular AI Architecture
+          </p>
+          <h2 className="text-2xl font-extrabold text-white sm:text-3xl">
+            One unified dashboard. Right AI model for every risk.
+          </h2>
+          <p className="text-sm text-slate-400">
+            Instead of forcing every detection task into a single network, AI
+            Driver Monitoring combines specialized vision models with a temporal
+            risk engine to reduce false alarms.
+          </p>
+        </div>
+
+        <div className="grid gap-5 md:grid-cols-3">
+          <div className="panel-interactive space-y-4 p-6">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-teal-400/35 bg-teal-500/15 text-teal-400">
+              <Eye className="h-6 w-6" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="text-lg font-bold text-white">
+                Drowsiness &amp; Sleep Deprivation
+              </h3>
+              <p className="text-xs leading-relaxed text-slate-400">
+                MediaPipe Face Mesh extracts 468+ facial landmarks to compute
+                Eye Aspect Ratio (EAR), Mouth Aspect Ratio (MAR), blink rate,
+                60 s PERCLOS, and <code className="text-teal-400">solvePnP</code>{" "}
+                head pitch nodding.
+              </p>
+            </div>
+            <div className="rounded-xl border border-cockpit-700 bg-cockpit-950/70 px-3 py-2 text-[11px] font-medium text-teal-400">
+              MediaPipe Face Mesh &bull; Active on CPU
+            </div>
+          </div>
+
+          <div className="panel-interactive space-y-4 p-6">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-amber-400/35 bg-amber-500/15 text-amber-300">
+              <Wine className="h-6 w-6" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="text-lg font-bold text-white">
+                Alcohol-Related Risk Cues
+              </h3>
+              <p className="text-xs leading-relaxed text-slate-400">
+                YOLOv8 / YOLO11 detects visible bottle/glass containers and
+                fuses them with erratic head-sway variance. Clearly distinguishes{" "}
+                <em>suspected impairment risk</em> from confirmed BAC.
+              </p>
+            </div>
+            <div className="rounded-xl border border-cockpit-700 bg-cockpit-950/70 px-3 py-2 text-[11px] font-medium text-amber-300">
+              YOLOv8 / YOLO11 + Pose Sway Fusion
+            </div>
+          </div>
+
+          <div className="panel-interactive space-y-4 p-6">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-rose-400/35 bg-rose-500/15 text-rose-300">
+              <HeartPulse className="h-6 w-6" />
+            </div>
+            <div className="space-y-1.5">
+              <h3 className="text-lg font-bold text-white">
+                Potential Medical Distress
+              </h3>
+              <p className="text-xs leading-relaxed text-slate-400">
+                Monitors sudden downward head drop velocity, sustained drooping,
+                lateral slump, and visual unresponsiveness. Flags{" "}
+                <em>possible distress</em> — never claims cardiac diagnosis.
+              </p>
+            </div>
+            <div className="rounded-xl border border-cockpit-700 bg-cockpit-950/70 px-3 py-2 text-[11px] font-medium text-rose-300">
+              Posture Dynamics &amp; Unresponsiveness Guard
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Workflow Strip */}
+      <section
+        id="workflow"
+        className="border-t border-cockpit-700/60 bg-cockpit-900/40"
+      >
+        <div className="mx-auto max-w-7xl space-y-8 px-4 py-14 sm:px-6">
+          <div className="text-center">
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-teal-400">
+              End-to-End Pipeline
+            </p>
+            <h2 className="mt-1 text-2xl font-extrabold text-white">
+              How AI Driver Monitoring Works
+            </h2>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            {[
+              {
+                step: "01",
+                title: "Live Camera Capture",
+                desc: "Webcam streams frames in memory over WebSocket with lighting quality analysis."
+              },
+              {
+                step: "02",
+                title: "Multi-Model Vision AI",
+                desc: "Face Mesh tracks landmarks while YOLO detects cabin containers in parallel."
+              },
+              {
+                step: "03",
+                title: "Temporal Risk Engine",
+                desc: "Sliding windows and cooldowns filter out normal blinks and speaking."
+              },
+              {
+                step: "04",
+                title: "Alerts & Analytics",
+                desc: "Tiered audio/visual warnings, incident history, explainable JSON & CSV export."
+              }
+            ].map((item) => (
+              <div
+                key={item.step}
+                className="rounded-2xl border border-cockpit-700/80 bg-cockpit-950/70 p-5 space-y-2"
+              >
+                <span className="font-mono text-xs font-bold text-teal-400">
+                  STEP {item.step}
+                </span>
+                <h3 className="text-sm font-bold text-white">{item.title}</h3>
+                <p className="text-xs leading-relaxed text-slate-400">
+                  {item.desc}
+                </p>
+              </div>
+            ))}
+          </div>
+
+          <div className="pt-4">
+            <DisclaimerBanner />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-cockpit-700/60 pt-6 text-xs text-slate-500">
+            <span className="inline-flex items-center gap-1.5 text-slate-300">
+              <ShieldCheck className="h-4 w-4 text-teal-400" />
+              AI Driver Monitoring &bull; Privacy-Preserving Research Project
+            </span>
+            <span>No fabricated metrics &bull; Non-diagnostic safety warnings</span>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}

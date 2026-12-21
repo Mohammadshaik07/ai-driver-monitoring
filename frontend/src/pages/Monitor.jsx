@@ -1,0 +1,776 @@
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import {
+  Activity,
+  Bell,
+  Clock,
+  Compass,
+  Eye,
+  FlipHorizontal2,
+  HeartPulse,
+  Play,
+  ShieldAlert,
+  Square,
+  User,
+  Volume2,
+  VolumeX,
+  Wine
+} from "lucide-react";
+import AlertBanner from "../components/AlertBanner";
+import { LiveTelemetryChart } from "../components/Charts";
+import DisclaimerBanner from "../components/DisclaimerBanner";
+import RiskGauge from "../components/RiskGauge";
+import VideoFeed from "../components/VideoFeed";
+import { api } from "../services/api";
+import { playAlertSound } from "../services/audioAlert";
+import { MonitorSocketClient } from "../services/ws";
+
+function StatusPill({ label, active, note }) {
+  return (
+    <div
+      className={`rounded-xl border px-3 py-2.5 text-xs ${
+        active
+          ? "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+          : "border-amber-500/35 bg-amber-500/10 text-amber-200"
+      }`}
+      title={note || ""}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className="font-semibold">{label}</span>
+        <span
+          className={`rounded-full px-2 py-0.5 text-[9px] font-bold uppercase tracking-wider ${
+            active ? "bg-emerald-500/20 text-emerald-300" : "bg-amber-500/20 text-amber-300"
+          }`}
+        >
+          {active ? "Active" : "Offline"}
+        </span>
+      </div>
+      {note && <p className="mt-1 text-[10px] leading-snug opacity-75">{note}</p>}
+    </div>
+  );
+}
+
+function MeterRow({ label, valueText, pct, color }) {
+  const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-xs">
+        <span className="text-slate-400">{label}</span>
+        <span className="metric-value font-semibold text-white">{valueText}</span>
+      </div>
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-cockpit-800">
+        <div
+          className="h-full rounded-full transition-all duration-200"
+          style={{ width: `${clamped}%`, backgroundColor: color }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function HeadPoseCompass({ yaw = 0, pitch = 0, roll = 0, available = false }) {
+  const clamp = (v, max) => Math.max(-max, Math.min(max, Number(v) || 0));
+  const dotX = 50 - clamp(yaw, 35) * 0.95; // mirror-friendly left/right
+  const dotY = 50 + clamp(pitch, 35) * 0.95;
+  return (
+    <div className="panel p-4 space-y-3">
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2 text-slate-200">
+          <Compass className="h-4 w-4 text-teal-400" />
+          <h3 className="text-xs font-bold uppercase tracking-wider">Head Pose Orientation</h3>
+        </div>
+        <span className="text-[10px] text-slate-400">
+          {available ? "Live" : "Standby"}
+        </span>
+      </div>
+
+      <div className="flex items-center gap-4">
+        <div className="relative h-24 w-24 shrink-0 rounded-full border border-cockpit-600 bg-cockpit-950/90">
+          {/* Crosshairs */}
+          <div className="absolute left-1/2 top-1 bottom-1 w-px -translate-x-1/2 bg-cockpit-700" />
+          <div className="absolute top-1/2 left-1 right-1 h-px -translate-y-1/2 bg-cockpit-700" />
+          <div className="absolute inset-4 rounded-full border border-dashed border-cockpit-700/70" />
+          <div
+            className={`absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full transition-all duration-150 ${
+              available ? "bg-teal-400 shadow-glow" : "bg-slate-600"
+            }`}
+            style={{ left: `${dotX}%`, top: `${dotY}%` }}
+          />
+        </div>
+
+        <div className="flex-1 space-y-1.5 text-xs">
+          <div className="flex justify-between">
+            <span className="text-slate-400">Yaw</span>
+            <span className="metric-value text-white">
+              {yaw != null ? `${Number(yaw).toFixed(1)}°` : "--"}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-slate-400">Pitch</span>
+            <span className="metric-value text-white">
+              {pitch != null ? `${Number(pitch).toFixed(1)}°` : "--"}
+            </span>
+          </div>
+          <div className="flex justify-between">
+            <span className="text-slate-400">Roll</span>
+            <span className="metric-value text-white">
+              {roll != null ? `${Number(roll).toFixed(1)}°` : "--"}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function formatDuration(seconds) {
+  const m = Math.floor(seconds / 60);
+  const s = seconds % 60;
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+export default function Monitor() {
+  const videoRef = useRef(null);
+  const captureCanvasRef = useRef(null);
+  const streamRef = useRef(null);
+  const wsRef = useRef(null);
+  const timerRef = useRef(null);
+  const clockRef = useRef(null);
+  const inFlightRef = useRef(false);
+  const inFlightTimerRef = useRef(null);
+  const mutedRef = useRef(false);
+  const frameCounterRef = useRef(0);
+
+  const [monitoring, setMonitoring] = useState(false);
+  const [sessionId, setSessionId] = useState(null);
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [frameCount, setFrameCount] = useState(0);
+  const [capabilities, setCapabilities] = useState(null);
+  const [driverProfile, setDriverProfile] = useState(null);
+  const [telemetry, setTelemetry] = useState(null);
+  const [historySamples, setHistorySamples] = useState([]);
+  const [alerts, setAlerts] = useState([]);
+  const [muted, setMuted] = useState(false);
+  const [mirrored, setMirrored] = useState(true);
+  const [cameraError, setCameraError] = useState("");
+  const [statusError, setStatusError] = useState("");
+  const [wsState, setWsState] = useState("disconnected"); // disconnected | connecting | connected
+
+  // Keep mutedRef in sync so WebSocket onMessage never reads stale state
+  useEffect(() => {
+    mutedRef.current = muted;
+  }, [muted]);
+
+  useEffect(() => {
+    api
+      .monitorStatus()
+      .then((res) => {
+        setCapabilities(res.capabilities);
+      })
+      .catch((err) => {
+        setStatusError(
+          err.message || "Unable to reach FastAPI backend on port 8000."
+        );
+      });
+    api
+      .getProfile()
+      .then((prof) => setDriverProfile(prof))
+      .catch(() => {});
+
+    const onAvatar = (e) => {
+      setDriverProfile((prev) =>
+        prev ? { ...prev, avatar_url: e.detail?.avatarUrl || "" } : prev
+      );
+    };
+    window.addEventListener("dms:avatar-updated", onAvatar);
+    return () => window.removeEventListener("dms:avatar-updated", onAvatar);
+  }, []);
+
+  const stopMonitoring = useCallback(async () => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (clockRef.current) {
+      clearInterval(clockRef.current);
+      clockRef.current = null;
+    }
+    if (inFlightTimerRef.current) {
+      clearTimeout(inFlightTimerRef.current);
+      inFlightTimerRef.current = null;
+    }
+    inFlightRef.current = false;
+    if (wsRef.current) {
+      wsRef.current.close();
+      wsRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
+    setMonitoring(false);
+    setWsState("disconnected");
+    if (sessionId) {
+      try {
+        await api.stopSession(sessionId);
+      } catch {
+        // Ignore if session already closed
+      }
+      setSessionId(null);
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+      if (clockRef.current) clearInterval(clockRef.current);
+      if (inFlightTimerRef.current) clearTimeout(inFlightTimerRef.current);
+      if (wsRef.current) wsRef.current.close();
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
+
+  const startMonitoring = async () => {
+    setCameraError("");
+    setStatusError("");
+    setAlerts([]);
+    setTelemetry(null);
+    setHistorySamples([]);
+    setElapsedSec(0);
+    setFrameCount(0);
+    frameCounterRef.current = 0;
+    inFlightRef.current = false;
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+          facingMode: "user"
+        },
+        audio: false
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+    } catch (err) {
+      setCameraError(
+        err?.message || "Permission denied or no webcam found on this device."
+      );
+      return;
+    }
+
+    clockRef.current = setInterval(() => {
+      setElapsedSec((s) => s + 1);
+    }, 1000);
+
+    let createdSessionId = null;
+    try {
+      const sess = await api.startSession();
+      createdSessionId = sess.session_id;
+      setSessionId(sess.session_id);
+      if (sess.capabilities) setCapabilities(sess.capabilities);
+    } catch (err) {
+      setStatusError(
+        `Backend session failed: ${err.message}. Local webcam preview active.`
+      );
+      setMonitoring(true);
+      return;
+    }
+
+    setWsState("connecting");
+    const client = new MonitorSocketClient(createdSessionId, {
+      onOpen: () => setWsState("connected"),
+      onClose: () => setWsState("disconnected"),
+      onError: () => setWsState("disconnected"),
+      onMessage: (data) => {
+        if (data.type === "ready") {
+          setCapabilities(data.capabilities);
+          return;
+        }
+        if (data.type === "telemetry") {
+          inFlightRef.current = false;
+          if (inFlightTimerRef.current) {
+            clearTimeout(inFlightTimerRef.current);
+            inFlightTimerRef.current = null;
+          }
+          frameCounterRef.current += 1;
+          setFrameCount(frameCounterRef.current);
+          setTelemetry(data);
+
+          const label = new Date().toLocaleTimeString([], {
+            minute: "2-digit",
+            second: "2-digit"
+          });
+          setHistorySamples((prev) => [
+            ...prev.slice(-39),
+            {
+              label,
+              ear: data.drowsiness?.ear ?? null,
+              mar: data.drowsiness?.mar ?? null,
+              risk: data.risk?.composite_score ?? 0
+            }
+          ]);
+
+          if (Array.isArray(data.alerts) && data.alerts.length > 0) {
+            setAlerts((prev) => [...data.alerts, ...prev].slice(0, 6));
+            playAlertSound(data.alerts[0].severity, mutedRef.current);
+          }
+        }
+      }
+    });
+    wsRef.current = client;
+    client.connect();
+
+    // Send frames with backpressure guard (~6 FPS max when backend responds fast)
+    timerRef.current = setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.readyState < 2 || inFlightRef.current) return;
+      if (!captureCanvasRef.current) {
+        captureCanvasRef.current = document.createElement("canvas");
+      }
+      const c = captureCanvasRef.current;
+      const targetW = 480;
+      const vw = video.videoWidth || 640;
+      const vh = video.videoHeight || 480;
+      const scale = targetW / vw;
+      c.width = targetW;
+      c.height = Math.round(vh * scale);
+      const ctx = c.getContext("2d");
+      ctx.drawImage(video, 0, 0, c.width, c.height);
+      const b64 = c.toDataURL("image/jpeg", 0.72);
+
+      const sent = client.sendFrame(b64, Date.now() / 1000);
+      if (sent) {
+        inFlightRef.current = true;
+        // Safety release in case a packet is dropped
+        inFlightTimerRef.current = setTimeout(() => {
+          inFlightRef.current = false;
+        }, 2500);
+      }
+    }, 160);
+
+    setMonitoring(true);
+  };
+
+  const d = telemetry?.drowsiness || {};
+  const a = telemetry?.alcohol_risk || {};
+  const m = telemetry?.cardiac_distress || {};
+  const r = telemetry?.risk || {
+    composite_score: 0,
+    severity: "NORMAL",
+    drowsiness_score: 0,
+    alcohol_risk_score: 0,
+    distress_score: 0,
+    factors: []
+  };
+
+  return (
+    <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6">
+      {/* Control Header */}
+      <div className="panel flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+        <div className="space-y-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-lg font-extrabold tracking-tight text-white sm:text-xl">
+              Live Cockpit Monitor
+            </h1>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                wsState === "connected"
+                  ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
+                  : wsState === "connecting"
+                  ? "border-amber-500/40 bg-amber-500/10 text-amber-300"
+                  : "border-slate-600/50 bg-slate-800/70 text-slate-400"
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  wsState === "connected"
+                    ? "bg-emerald-400 animate-pulse"
+                    : wsState === "connecting"
+                    ? "bg-amber-400 animate-pulse"
+                    : "bg-slate-400"
+                }`}
+              />
+              {wsState === "connected"
+                ? `Streaming #${sessionId}`
+                : wsState === "connecting"
+                ? "Connecting WS..."
+                : "Standby"}
+            </span>
+          </div>
+          <p className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
+            <span className="inline-flex items-center gap-1">
+              <Clock className="h-3.5 w-3.5 text-teal-400" />
+              Session: <strong className="font-mono text-slate-200">{formatDuration(elapsedSec)}</strong>
+            </span>
+            <span>&bull; In-memory processing only (zero video retention)</span>
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={() => setMirrored((p) => !p)}
+            className={`btn-secondary px-3 py-2 text-xs ${
+              mirrored ? "border-teal-400/50 text-teal-400" : ""
+            }`}
+            title="Flip camera horizontally"
+          >
+            <FlipHorizontal2 className="h-4 w-4" />
+            <span className="hidden sm:inline">Mirror</span>
+          </button>
+
+          <button
+            onClick={() => playAlertSound("MEDIUM", false)}
+            className="btn-secondary px-3 py-2 text-xs"
+            title="Test browser speaker alert tone"
+          >
+            <Bell className="h-4 w-4" />
+            <span className="hidden sm:inline">Test Sound</span>
+          </button>
+
+          <button
+            onClick={() => setMuted((prev) => !prev)}
+            className={`btn-secondary px-3 py-2 text-xs ${
+              muted ? "border-amber-500/40 text-amber-300" : ""
+            }`}
+            title="Mute or unmute live alerts"
+          >
+            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+            <span>{muted ? "Muted" : "Audio On"}</span>
+          </button>
+
+          {!monitoring ? (
+            <button onClick={startMonitoring} className="btn-primary px-5">
+              <Play className="h-4 w-4 fill-current" />
+              Start Monitoring
+            </button>
+          ) : (
+            <button onClick={stopMonitoring} className="btn-danger px-5">
+              <Square className="h-4 w-4 fill-current" />
+              Stop Session
+            </button>
+          )}
+        </div>
+      </div>
+
+      {statusError && (
+        <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
+          {statusError}
+        </div>
+      )}
+
+      <AlertBanner
+        alerts={alerts}
+        onDismiss={(idx) => setAlerts((prev) => prev.filter((_, i) => i !== idx))}
+        onClearAll={() => setAlerts([])}
+      />
+
+      {/* Main Grid */}
+      <div className="grid gap-5 xl:grid-cols-12">
+        {/* Left: Video + Live Waveform + 3 Detectors */}
+        <div className="space-y-5 xl:col-span-8">
+          <VideoFeed
+            videoRef={videoRef}
+            active={monitoring}
+            telemetry={telemetry}
+            cameraError={cameraError}
+            mirrored={mirrored}
+            frameCount={frameCount}
+          />
+
+          <LiveTelemetryChart samples={historySamples} />
+
+          {/* Three Detector Panels */}
+          <div className="grid gap-4 md:grid-cols-3">
+            <div className="panel-interactive space-y-3 p-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-teal-400">
+                  <Eye className="h-4 w-4" />
+                  <h3 className="text-xs font-bold uppercase tracking-wider">
+                    Drowsiness
+                  </h3>
+                </div>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    d.eyes_closed
+                      ? "bg-rose-500/20 text-rose-300"
+                      : "bg-emerald-500/15 text-emerald-300"
+                  }`}
+                >
+                  {d.face_detected ? (d.eyes_closed ? "CLOSED" : "OPEN") : "IDLE"}
+                </span>
+              </div>
+              <div className="space-y-2.5">
+                <MeterRow
+                  label="EAR (Eye Ratio)"
+                  valueText={d.ear != null ? d.ear.toFixed(3) : "--"}
+                  pct={d.ear != null ? (d.ear / 0.4) * 100 : 0}
+                  color={d.eyes_closed ? "#f43f5e" : "#2dd4bf"}
+                />
+                <MeterRow
+                  label="MAR (Mouth Ratio)"
+                  valueText={d.mar != null ? d.mar.toFixed(3) : "--"}
+                  pct={d.mar != null ? (d.mar / 1.0) * 100 : 0}
+                  color={d.yawning ? "#f59e0b" : "#34d399"}
+                />
+                <MeterRow
+                  label="PERCLOS (60s)"
+                  valueText={
+                    d.perclos_60s != null
+                      ? `${(d.perclos_60s * 100).toFixed(0)}%`
+                      : "--"
+                  }
+                  pct={(d.perclos_60s || 0) * 100}
+                  color="#a78bfa"
+                />
+                <div className="flex justify-between pt-1 text-xs">
+                  <span className="text-slate-400">Blink Rate</span>
+                  <span className="metric-value text-white">
+                    {d.blinks_per_minute != null ? `${d.blinks_per_minute}/min` : "--"}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="panel-interactive space-y-3 p-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-amber-400">
+                  <Wine className="h-4 w-4" />
+                  <h3 className="text-xs font-bold uppercase tracking-wider">
+                    Alcohol Risk
+                  </h3>
+                </div>
+                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                  {a.yolo_available ? "YOLO ON" : "SWAY ONLY"}
+                </span>
+              </div>
+              <div className="space-y-2.5">
+                <MeterRow
+                  label="Pose Sway Score"
+                  valueText={a.sway_score != null ? a.sway_score.toFixed(2) : "--"}
+                  pct={(a.sway_score || 0) * 100}
+                  color="#f59e0b"
+                />
+                <div className="flex justify-between text-xs">
+                  <span className="text-slate-400">Containers (30s)</span>
+                  <span className="metric-value text-white">
+                    {a.container_count_30s != null ? a.container_count_30s : "--"}
+                  </span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className="text-slate-400">Active Indicators</span>
+                  <span className="metric-value text-white">
+                    {a.indicator_count != null ? a.indicator_count : "--"}
+                  </span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className="text-slate-400">Classification</span>
+                  <span className="truncate pl-2 font-semibold text-amber-200">
+                    {a.classification || "standby"}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="panel-interactive space-y-3 p-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2 text-rose-400">
+                  <HeartPulse className="h-4 w-4" />
+                  <h3 className="text-xs font-bold uppercase tracking-wider">
+                    Medical Distress
+                  </h3>
+                </div>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    m.distress_flag
+                      ? "bg-rose-500/20 text-rose-300 animate-pulse"
+                      : "bg-emerald-500/15 text-emerald-300"
+                  }`}
+                >
+                  {m.distress_flag ? "ALERT" : "CLEAR"}
+                </span>
+              </div>
+              <div className="space-y-2.5">
+                <MeterRow
+                  label="Unresponsive Timer"
+                  valueText={
+                    m.unresponsive_duration_s != null
+                      ? `${m.unresponsive_duration_s}s`
+                      : "--"
+                  }
+                  pct={((m.unresponsive_duration_s || 0) / 6.0) * 100}
+                  color="#f43f5e"
+                />
+                <div className="flex justify-between text-xs">
+                  <span className="text-slate-400">Head Droop</span>
+                  <span className="metric-value text-white">
+                    {m.head_droop_duration_s != null
+                      ? `${m.head_droop_duration_s}s`
+                      : "--"}
+                  </span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className="text-slate-400">Drop Velocity</span>
+                  <span className="metric-value text-white">
+                    {m.drop_velocity_norm_per_s != null
+                      ? `${m.drop_velocity_norm_per_s}/s`
+                      : "--"}
+                  </span>
+                </div>
+                <div className="flex justify-between text-xs">
+                  <span className="text-slate-400">Lateral Collapse</span>
+                  <span className="font-semibold text-white">
+                    {m.lateral_collapse ? "YES" : "NO"}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Sidebar */}
+        <div className="space-y-5 xl:col-span-4">
+          <RiskGauge
+            score={r.composite_score}
+            severity={r.severity}
+            drowsinessScore={r.drowsiness_score}
+            alcoholScore={r.alcohol_risk_score}
+            distressScore={r.distress_score}
+          />
+
+          <HeadPoseCompass
+            yaw={d.yaw}
+            pitch={d.pitch}
+            roll={d.roll}
+            available={Boolean(d.face_detected)}
+          />
+
+          <div className="panel space-y-3 p-4">
+            <div className="flex items-center gap-2 text-slate-200">
+              <ShieldAlert className="h-4 w-4 text-teal-400" />
+              <h3 className="text-xs font-bold uppercase tracking-wider">
+                Explainable Risk Factors
+              </h3>
+            </div>
+            {r.factors && r.factors.length > 0 ? (
+              <ul className="space-y-1.5 text-xs text-amber-200">
+                {r.factors.map((f, i) => (
+                  <li
+                    key={i}
+                    className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-1.5"
+                  >
+                    &bull; {f}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-slate-500">
+                No abnormal behavioural cues inside the current rolling temporal window.
+              </p>
+            )}
+          </div>
+
+          <div className="panel space-y-3 p-4">
+            <div className="flex items-center gap-2 text-slate-200">
+              <Activity className="h-4 w-4 text-teal-400" />
+              <h3 className="text-xs font-bold uppercase tracking-wider">
+                AI Model Runtime Status
+              </h3>
+            </div>
+            {capabilities ? (
+              <div className="space-y-2">
+                <StatusPill
+                  label="MediaPipe Face Mesh"
+                  active={capabilities.drowsiness?.available}
+                  note={capabilities.drowsiness?.message}
+                />
+                <StatusPill
+                  label="YOLOv8 / YOLO11 Containers"
+                  active={capabilities.alcohol_risk?.yolo_available}
+                  note={capabilities.alcohol_risk?.message}
+                />
+                <StatusPill
+                  label="Posture / Distress Dynamics"
+                  active={capabilities.cardiac_distress?.available}
+                  note={capabilities.cardiac_distress?.message}
+                />
+              </div>
+            ) : (
+              <p className="text-xs text-slate-500">
+                Waiting for FastAPI backend response...
+              </p>
+            )}
+
+            {driverProfile && (
+              <div className="space-y-2.5 border-t border-cockpit-700/70 pt-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-300">
+                    <User className="h-3.5 w-3.5 text-teal-400" />
+                    <span>Driver Details</span>
+                  </div>
+                  <Link
+                    to="/profile"
+                    className="text-[11px] font-medium text-teal-400 hover:text-teal-400/80"
+                  >
+                    Edit Profile
+                  </Link>
+                </div>
+
+                <div className="flex items-center gap-3 rounded-xl border border-cockpit-700/70 bg-cockpit-950/75 p-3">
+                  {driverProfile.avatar_url ? (
+                    <img
+                      src={api.resolveAssetUrl(driverProfile.avatar_url)}
+                      alt={driverProfile.full_name}
+                      className="h-11 w-11 shrink-0 rounded-full border border-teal-400/60 object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-teal-400/40 bg-teal-500/20 text-xs font-bold text-teal-400">
+                      {(driverProfile.full_name || "D")
+                        .split(/\s+/)
+                        .slice(0, 2)
+                        .map((p) => p[0]?.toUpperCase() || "")
+                        .join("")}
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1 space-y-0.5 text-xs">
+                    <p className="truncate font-semibold text-white">
+                      {driverProfile.full_name}
+                    </p>
+                    <p className="truncate text-[11px] text-slate-400">
+                      {driverProfile.email}
+                    </p>
+                    <div className="flex flex-wrap gap-2 pt-0.5 text-[10px] text-slate-300">
+                      <span className="rounded bg-teal-500/20 px-1.5 py-0.5 font-semibold uppercase text-teal-400">
+                        {driverProfile.role}
+                      </span>
+                      {driverProfile.vehicle_id && (
+                        <span className="rounded bg-cockpit-800 px-1.5 py-0.5 font-mono">
+                          {driverProfile.vehicle_id}
+                        </span>
+                      )}
+                      {driverProfile.phone && (
+                        <span className="rounded bg-cockpit-800 px-1.5 py-0.5 font-mono">
+                          {driverProfile.phone}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <DisclaimerBanner />
+    </div>
+  );
+}

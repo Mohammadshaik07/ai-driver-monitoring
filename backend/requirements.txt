@@ -1,0 +1,35 @@
+# Driver Monitoring & Alert System — Backend Requirements
+# Recommended Python version: 3.10 or 3.11 (required for modern ultralytics & mediapipe)
+
+# Web API & Server
+fastapi>=0.110.0,<1.0.0
+uvicorn[standard]>=0.27.0,<1.0.0
+python-multipart>=0.0.9
+websockets>=12.0
+
+# Database & Validation
+sqlalchemy>=2.0.25,<3.0.0
+pydantic>=2.6.0,<3.0.0
+# Optional database drivers (uncomment as needed):
+# psycopg2-binary>=2.9.9
+# pymysql>=1.1.0
+
+# Computer Vision & Core Numerics
+numpy>=1.24.0,<2.0.0
+opencv-python>=4.8.0
+Pillow>=10.0.0
+PyYAML>=6.0.1
+
+# AI / Deep Learning (install for live inference; backend degrades honestly if absent)
+mediapipe>=0.10.9
+ultralytics>=8.3.0
+torch>=2.1.0
+torchvision>=0.16.0
+scikit-learn>=1.3.0
+
+# Optional Alert Integrations
+# twilio>=9.0.0
+
+# Testing
+pytest>=7.4.0
+httpx>=0.26.0
