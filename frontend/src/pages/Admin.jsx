@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from "react";
-import { BarChart3, Plus, Search, ShieldCheck, Users } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import { BarChart3, Plus, RefreshCw, Search, ShieldCheck, Trash2, Users } from "lucide-react";
 import DisclaimerBanner from "../components/DisclaimerBanner";
 import { api } from "../services/api";
 
@@ -21,9 +21,13 @@ export default function Admin() {
     dataset_name: ""
   });
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [notice, setNotice] = useState("");
 
-  const loadAll = () =>
-    Promise.all([
+  const loadAll = useCallback((showNotice = false) => {
+    setLoading(true);
+    setError("");
+    return Promise.all([
       api.listDrivers(),
       api.listModelMetrics(),
       api.analyticsSummary()
@@ -32,12 +36,31 @@ export default function Admin() {
         setDrivers(drv);
         setMetrics(met);
         setSummary(sum);
+        if (showNotice) {
+          setNotice(`Refreshed at ${new Date().toLocaleTimeString()}.`);
+          setTimeout(() => setNotice(""), 3000);
+        }
       })
-      .catch((err) => setError(err.message || "Admin data failed to load."));
+      .catch((err) => setError(err.message || "Admin data failed to load."))
+      .finally(() => setLoading(false));
+  }, []);
 
   useEffect(() => {
-    loadAll();
-  }, []);
+    loadAll(false);
+  }, [loadAll]);
+
+  const handleFleetReset = async () => {
+    if (!window.confirm("Reset ALL fleet incidents, alert logs, and completed sessions? Accounts will stay safe.")) {
+      return;
+    }
+    try {
+      const res = await api.resetData("all");
+      await loadAll(false);
+      setNotice(`Fleet reset complete: ${res.deleted_incidents} incidents cleared.`);
+    } catch (err) {
+      setError(err.message || "Reset failed.");
+    }
+  };
 
   const submitMetric = async (e) => {
     e.preventDefault();
@@ -88,7 +111,33 @@ export default function Admin() {
             </p>
           </div>
         </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => loadAll(true)}
+            className="btn-secondary text-xs"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin text-teal-400" : ""}`} />
+            {loading ? "Refreshing..." : "Refresh"}
+          </button>
+          <button
+            type="button"
+            onClick={handleFleetReset}
+            className="btn-secondary border-rose-500/35 text-xs text-rose-300 hover:bg-rose-500/15"
+          >
+            <Trash2 className="h-4 w-4" />
+            Reset Fleet Data
+          </button>
+        </div>
       </div>
+
+      {notice && (
+        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
+          {notice}
+        </div>
+      )}
 
       {error && (
         <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">

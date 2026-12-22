@@ -1,7 +1,8 @@
 """Potential cardiac / medical distress detector.
 
-Monitors visible posture loss, sustained head drooping, sudden downward
-drop velocity, and visual unresponsiveness (zero motion + zero blinks).
+Monitors visible posture loss, sustained forward head drooping, lateral collapse,
+sudden downward drop velocity, and visual unresponsiveness (smoothed low motion
+combined with closed eyes or abnormal posture).
 
 IMPORTANT MEDICAL DISCLAIMER:
 A camera CANNOT diagnose a heart attack or cardiac condition. All alerts
@@ -41,18 +42,23 @@ class DistressDetector:
 
     def __init__(
         self,
-        pitch_droop_deg: float = 28.0,
-        roll_collapse_deg: float = 30.0,
-        sudden_drop_velocity_threshold: float = 0.45,  # normalized frame height / sec
-        motion_epsilon: float = 0.006,
-        unresponsiveness_seconds: float = 6.0,
+        pitch_droop_deg: float = 20.0,
+        roll_collapse_deg: float = 22.0,
+        sudden_drop_velocity_threshold: float = 0.35,  # normalized frame height / sec
+        motion_epsilon: float = 0.018,  # tolerates normal webcam sensor jitter
+        droop_trigger_seconds: float = 2.5,
+        collapse_trigger_seconds: float = 2.5,
+        unresponsiveness_seconds: float = 5.0,
     ) -> None:
         self.pitch_droop_deg = pitch_droop_deg
         self.roll_collapse_deg = roll_collapse_deg
         self.sudden_drop_velocity_threshold = sudden_drop_velocity_threshold
         self.motion_epsilon = motion_epsilon
+        self.droop_trigger_seconds = droop_trigger_seconds
+        self.collapse_trigger_seconds = collapse_trigger_seconds
         self.unresponsiveness_seconds = unresponsiveness_seconds
 
+        self._smooth_nose: Optional[Tuple[float, float]] = None
         self._prev_nose: Optional[Tuple[float, float]] = None
         self._prev_ts: Optional[float] = None
         self._droop_since: Optional[float] = None
@@ -60,6 +66,7 @@ class DistressDetector:
         self._still_since: Optional[float] = None
 
     def reset(self) -> None:
+        self._smooth_nose = None
         self._prev_nose = None
         self._prev_ts = None
         self._droop_since = None
@@ -87,23 +94,34 @@ class DistressDetector:
                 notes="Face not visible; cannot evaluate posture distress reliably.",
             )
 
+        # Smooth nose tip with EMA (reduces false stillness resets from sensor noise)
+        if self._smooth_nose is None:
+            smooth = (float(nose_tip_norm[0]), float(nose_tip_norm[1]))
+        else:
+            alpha = 0.45
+            smooth = (
+                alpha * float(nose_tip_norm[0]) + (1.0 - alpha) * self._smooth_nose[0],
+                alpha * float(nose_tip_norm[1]) + (1.0 - alpha) * self._smooth_nose[1],
+            )
+        self._smooth_nose = smooth
+
         drop_velocity = 0.0
         motion_mag = 0.0
         if self._prev_nose is not None and self._prev_ts is not None:
             dt = timestamp - self._prev_ts
             if dt > 1e-3:
-                dx = nose_tip_norm[0] - self._prev_nose[0]
-                dy = nose_tip_norm[1] - self._prev_nose[1]  # positive = downward
+                dx = smooth[0] - self._prev_nose[0]
+                dy = smooth[1] - self._prev_nose[1]  # positive = downward
                 motion_mag = math.sqrt(dx * dx + dy * dy)
                 drop_velocity = max(0.0, dy / dt)
 
-        self._prev_nose = nose_tip_norm
+        self._prev_nose = smooth
         self._prev_ts = timestamp
 
         # 1. Sudden downward posture drop
         sudden_drop = drop_velocity >= self.sudden_drop_velocity_threshold
 
-        # 2. Sustained forward head droop
+        # 2. Sustained forward head droop (positive pitch = nodding/tilting DOWN)
         droop_dur = 0.0
         is_drooping = pitch is not None and pitch >= self.pitch_droop_deg
         if is_drooping:
@@ -112,9 +130,9 @@ class DistressDetector:
             droop_dur = max(0.0, timestamp - self._droop_since)
         else:
             self._droop_since = None
-        sustained_droop = droop_dur >= 3.0
+        sustained_droop = droop_dur >= self.droop_trigger_seconds
 
-        # 3. Lateral head collapse (extreme sustained roll)
+        # 3. Lateral head collapse (sustained ear-to-shoulder tilt)
         collapse_dur = 0.0
         is_collapsed = roll is not None and abs(roll) >= self.roll_collapse_deg
         if is_collapsed:
@@ -123,9 +141,9 @@ class DistressDetector:
             collapse_dur = max(0.0, timestamp - self._collapse_since)
         else:
             self._collapse_since = None
-        lateral_collapse = collapse_dur >= 3.0
+        lateral_collapse = collapse_dur >= self.collapse_trigger_seconds
 
-        # 4. Visual unresponsiveness (near-zero motion combined with closed eyes or abnormal posture)
+        # 4. Visual unresponsiveness (low motion + closed eyes OR abnormal posture)
         is_still_and_abnormal = motion_mag < self.motion_epsilon and (
             eyes_closed or is_drooping or is_collapsed
         )
@@ -138,9 +156,8 @@ class DistressDetector:
             self._still_since = None
         unresponsive = still_dur >= self.unresponsiveness_seconds
 
-        distress_flag = unresponsive or (
-            (sustained_droop or lateral_collapse) and eyes_closed
-        )
+        # Flag distress if unresponsive, OR sustained droop/collapse (even with eyes partially occluded)
+        distress_flag = unresponsive or sustained_droop or lateral_collapse
 
         return DistressResult(
             available=True,

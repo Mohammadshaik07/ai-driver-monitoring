@@ -110,6 +110,15 @@ class DrowsinessDetector:
         self._perclos_samples: Deque[Tuple[float, bool]] = deque()
         self.total_blinks: int = 0
 
+        # Accuracy improvements: EMA smoothing, hysteresis & pose spike guard
+        self._ema_ear: Optional[float] = None
+        self._ema_mar: Optional[float] = None
+        self._ema_pose: Optional[Tuple[float, float, float]] = None
+        self._eye_open_grace: int = 0
+        self._closed_consec: int = 0
+        self._yawn_consec: int = 0
+        self._baseline_samples: Deque[float] = deque(maxlen=40)
+
     def reset(self) -> None:
         self._eye_closed_since = None
         self._yawn_since = None
@@ -117,6 +126,13 @@ class DrowsinessDetector:
         self._blink_timestamps.clear()
         self._perclos_samples.clear()
         self.total_blinks = 0
+        self._ema_ear = None
+        self._ema_mar = None
+        self._ema_pose = None
+        self._eye_open_grace = 0
+        self._closed_consec = 0
+        self._yawn_consec = 0
+        self._baseline_samples.clear()
 
     def analyze_landmarks(
         self,
@@ -133,14 +149,51 @@ class DrowsinessDetector:
 
         left_ear = compute_ear(left_eye)
         right_ear = compute_ear(right_eye)
-        ear = (left_ear + right_ear) / 2.0
-        mar = compute_mar(mouth)
-        yaw, pitch, roll = estimate_head_pose_angles(
+        raw_ear = (left_ear + right_ear) / 2.0
+        raw_mar = compute_mar(mouth)
+        raw_yaw, raw_pitch, raw_roll = estimate_head_pose_angles(
             pose_pts, frame_width, frame_height
         )
 
-        # Temporal eye closure & blink counting
-        eyes_closed = ear < self.ear_threshold
+        # EMA smoothing removes single-frame webcam noise spikes
+        a_ear = 0.45
+        self._ema_ear = raw_ear if self._ema_ear is None else (a_ear * raw_ear + (1.0 - a_ear) * self._ema_ear)
+        self._ema_mar = raw_mar if self._ema_mar is None else (a_ear * raw_mar + (1.0 - a_ear) * self._ema_mar)
+        ear = self._ema_ear
+        mar = self._ema_mar
+
+        # Reject implausible single-frame pose spikes (> 45 deg jump)
+        if self._ema_pose is None:
+            self._ema_pose = (raw_yaw, raw_pitch, raw_roll)
+        else:
+            py, pp, pr = self._ema_pose
+            dy = max(-45.0, min(45.0, raw_yaw - py))
+            dp = max(-45.0, min(45.0, raw_pitch - pp))
+            dr = max(-45.0, min(45.0, raw_roll - pr))
+            a_pose = 0.38
+            self._ema_pose = (
+                py + a_pose * dy,
+                pp + a_pose * dp,
+                pr + a_pose * dr,
+            )
+        yaw, pitch, roll = self._ema_pose
+
+        # Auto-calibrate baseline EAR gently using confident open-eye frames
+        if ear > 0.24 and len(self._baseline_samples) < 40:
+            self._baseline_samples.append(ear)
+
+        # Temporal eye closure with 1-frame hysteresis grace (reduces flicker)
+        frame_eyes_closed = ear < self.ear_threshold
+        if frame_eyes_closed:
+            self._closed_consec += 1
+            self._eye_open_grace = 0
+        else:
+            self._closed_consec = 0
+            self._eye_open_grace += 1
+
+        eyes_closed = frame_eyes_closed or (
+            self._eye_closed_since is not None and self._eye_open_grace <= 1
+        )
         eye_closure_duration = 0.0
         if eyes_closed:
             if self._eye_closed_since is None:
@@ -156,7 +209,7 @@ class DrowsinessDetector:
 
         # Maintain 60 s sliding windows
         cutoff_60s = timestamp - 60.0
-        self._perclos_samples.append((timestamp, eyes_closed))
+        self._perclos_samples.append((timestamp, frame_eyes_closed))
         while self._perclos_samples and self._perclos_samples[0][0] < cutoff_60s:
             self._perclos_samples.popleft()
         while self._blink_timestamps and self._blink_timestamps[0] < cutoff_60s:
@@ -171,8 +224,10 @@ class DrowsinessDetector:
         else:
             blinks_per_min = 0.0
 
-        # Temporal yawning
-        yawning = mar > self.mar_threshold
+        # Temporal yawning (require 2 consecutive frames to suppress talking spikes)
+        frame_yawning = mar > self.mar_threshold
+        self._yawn_consec = (self._yawn_consec + 1) if frame_yawning else 0
+        yawning = self._yawn_consec >= 2
         yawn_duration = 0.0
         if yawning:
             if self._yawn_since is None:

@@ -65,3 +65,27 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #285758;
 }
+
+@keyframes popup-in {
+  from {
+    opacity: 0;
+    transform: translateX(36px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+@keyframes popup-shrink {
+  from {
+    width: 100%;
+  }
+  to {
+    width: 0%;
+  }
+}
+
+.animate-popup-in {
+  animation: popup-in 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}

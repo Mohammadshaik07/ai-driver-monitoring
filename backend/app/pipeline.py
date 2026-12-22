@@ -45,8 +45,9 @@ class MonitoringPipeline:
             confidence_threshold=settings.yolo_confidence,
         )
         self.distress = DistressDetector(
-            pitch_droop_deg=max(26.0, settings.head_pitch_drop_deg + 4.0),
-            unresponsiveness_seconds=settings.unresponsiveness_seconds,
+            pitch_droop_deg=max(18.0, min(22.0, settings.head_pitch_drop_deg)),
+            roll_collapse_deg=22.0,
+            unresponsiveness_seconds=min(5.0, settings.unresponsiveness_seconds),
         )
         self.risk_engine = RiskEngine(RiskConfig())
         self._frame_times: Deque[float] = deque(maxlen=30)

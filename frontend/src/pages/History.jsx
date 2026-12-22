@@ -1,11 +1,20 @@
-import React, { useEffect, useState } from "react";
-import { Check, Download, Eye, RefreshCw, X } from "lucide-react";
+import React, { useCallback, useEffect, useState } from "react";
+import {
+  Check,
+  CheckCircle2,
+  Download,
+  Eye,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  X
+} from "lucide-react";
 import {
   CategoryDoughnutChart,
   SeverityBarChart,
   TimelineLineChart
 } from "../components/Charts";
-import { api } from "../services/api";
+import { api, getStoredUser } from "../services/api";
 
 const SEV_BADGE = {
   CRITICAL: "bg-rose-500/20 text-rose-300 border-rose-500/40",
@@ -15,35 +24,51 @@ const SEV_BADGE = {
 };
 
 export default function History() {
+  const user = getStoredUser();
+  const isAdmin = user?.role === "admin";
+
   const [incidents, setIncidents] = useState([]);
   const [summary, setSummary] = useState(null);
   const [category, setCategory] = useState("");
   const [severity, setSeverity] = useState("");
   const [selected, setSelected] = useState(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [loading, setLoading] = useState(true);
+  const [lastRefreshed, setLastRefreshed] = useState("");
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetScope, setResetScope] = useState("mine");
+  const [resetting, setResetting] = useState(false);
 
-  const loadData = async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const [incList, sum] = await Promise.all([
-        api.listIncidents({ category, severity, limit: 150 }),
-        api.analyticsSummary()
-      ]);
-      setIncidents(incList);
-      setSummary(sum);
-    } catch (err) {
-      setError(err.message || "Failed to load incident history.");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const loadData = useCallback(
+    async (showNotice = false) => {
+      setLoading(true);
+      setError("");
+      try {
+        const [incList, sum] = await Promise.all([
+          api.listIncidents({ category, severity, limit: 150 }),
+          api.analyticsSummary()
+        ]);
+        setIncidents(incList);
+        setSummary(sum);
+        const nowStr = new Date().toLocaleTimeString();
+        setLastRefreshed(nowStr);
+        if (showNotice) {
+          setNotice(`Data refreshed at ${nowStr}.`);
+          setTimeout(() => setNotice(""), 3000);
+        }
+      } catch (err) {
+        setError(err.message || "Failed to load incident history.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [category, severity]
+  );
 
   useEffect(() => {
-    loadData();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [category, severity]);
+    loadData(false);
+  }, [loadData]);
 
   const handleAck = async (id) => {
     try {
@@ -54,8 +79,30 @@ export default function History() {
       if (selected && selected.id === id) {
         setSelected(updated);
       }
+      loadData(false);
     } catch (err) {
       setError(err.message);
+    }
+  };
+
+  const handleReset = async () => {
+    setResetting(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await api.resetData(resetScope);
+      setShowResetModal(false);
+      setSelected(null);
+      setCategory("");
+      setSeverity("");
+      await loadData(false);
+      setNotice(
+        `Reset complete: removed ${res.deleted_incidents} incidents, ${res.deleted_alert_logs} alert logs, and ${res.deleted_sessions} completed sessions.`
+      );
+    } catch (err) {
+      setError(err.message || "Failed to reset data.");
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -76,15 +123,41 @@ export default function History() {
           </h1>
           <p className="text-xs text-slate-400">
             Explainable risk events, delivery logs, visual trends, and CSV export
+            {lastRefreshed && (
+              <span className="ml-2 text-teal-400">
+                &bull; Last updated {lastRefreshed}
+              </span>
+            )}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button onClick={loadData} className="btn-secondary text-xs">
-            <RefreshCw className="h-4 w-4" />
-            Refresh
-          </button>
           <button
+            type="button"
+            disabled={loading}
+            onClick={() => loadData(true)}
+            className="btn-secondary text-xs"
+            title="Reload latest incidents and analytics"
+          >
+            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin text-teal-400" : ""}`} />
+            {loading ? "Refreshing..." : "Refresh"}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setResetScope("mine");
+              setShowResetModal(true);
+            }}
+            className="btn-secondary border-rose-500/35 text-xs text-rose-300 hover:border-rose-500/60 hover:bg-rose-500/15 hover:text-rose-200"
+            title="Reset recorded incidents and session history"
+          >
+            <Trash2 className="h-4 w-4" />
+            Reset Data
+          </button>
+
+          <button
+            type="button"
             onClick={() =>
               api.downloadIncidentsCsv().catch((e) => setError(e.message))
             }
@@ -96,6 +169,12 @@ export default function History() {
         </div>
       </div>
 
+      {notice && (
+        <div className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
+          <CheckCircle2 className="h-4 w-4 shrink-0" />
+          <span>{notice}</span>
+        </div>
+      )}
       {error && (
         <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
           {error}
@@ -161,6 +240,19 @@ export default function History() {
             <option value="HIGH">HIGH</option>
             <option value="CRITICAL">CRITICAL</option>
           </select>
+          {(category || severity) && (
+            <button
+              type="button"
+              onClick={() => {
+                setCategory("");
+                setSeverity("");
+              }}
+              className="btn-secondary py-2 text-xs"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Clear Filters
+            </button>
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -248,6 +340,84 @@ export default function History() {
         </div>
       </div>
 
+      {/* Reset Confirmation Modal */}
+      {showResetModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm"
+          onClick={() => !resetting && setShowResetModal(false)}
+        >
+          <div
+            className="panel w-full max-w-md space-y-4 p-6"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-white">
+                  Reset Monitoring Data?
+                </h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  This permanently deletes recorded incidents, alert logs, and
+                  completed sessions. Your account &amp; profile photo are kept safe.
+                </p>
+              </div>
+              <button
+                onClick={() => !resetting && setShowResetModal(false)}
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-cockpit-800 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {isAdmin && (
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setResetScope("mine")}
+                  className={`rounded-xl border py-2 font-semibold transition ${
+                    resetScope === "mine"
+                      ? "border-teal-400 bg-teal-500/20 text-teal-300"
+                      : "border-cockpit-700 bg-cockpit-950 text-slate-400"
+                  }`}
+                >
+                  My Data Only
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setResetScope("all")}
+                  className={`rounded-xl border py-2 font-semibold transition ${
+                    resetScope === "all"
+                      ? "border-rose-400 bg-rose-500/20 text-rose-300"
+                      : "border-cockpit-700 bg-cockpit-950 text-slate-400"
+                  }`}
+                >
+                  All Fleet Data
+                </button>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={() => setShowResetModal(false)}
+                className="btn-secondary text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={resetting}
+                onClick={handleReset}
+                className="btn-danger text-xs"
+              >
+                <Trash2 className="h-4 w-4" />
+                {resetting ? "Resetting..." : "Confirm Reset"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Explainability Detail Modal */}
       {selected && (
         <div
@@ -267,7 +437,7 @@ export default function History() {
                 >
                   {selected.severity}
                 </span>
-                <h2 className="mt-2 text-base font-bold text-white capitalize">
+                <h2 className="mt-2 text-base font-bold capitalize text-white">
                   {selected.category.replace("_", " ")} Incident #{selected.id}
                 </h2>
                 <p className="text-xs text-slate-400">

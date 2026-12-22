@@ -155,6 +155,10 @@ export const api = {
   },
   acknowledgeIncident: (id) =>
     request(`/api/incidents/${id}/acknowledge`, { method: "PATCH" }),
+  resetData: (scope = "mine") =>
+    request(`/api/incidents/reset?scope=${encodeURIComponent(scope)}`, {
+      method: "DELETE"
+    }),
   analyticsSummary: () => request("/api/incidents/analytics/summary"),
   listModelMetrics: () => request("/api/incidents/metrics/models"),
   recordModelMetric: (payload) =>

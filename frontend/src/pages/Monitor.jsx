@@ -8,6 +8,8 @@ import {
   Eye,
   FlipHorizontal2,
   HeartPulse,
+  Mic,
+  MicOff,
   Play,
   ShieldAlert,
   Square,
@@ -17,12 +19,17 @@ import {
   Wine
 } from "lucide-react";
 import AlertBanner from "../components/AlertBanner";
+import AlertPopup from "../components/AlertPopup";
 import { LiveTelemetryChart } from "../components/Charts";
 import DisclaimerBanner from "../components/DisclaimerBanner";
 import RiskGauge from "../components/RiskGauge";
 import VideoFeed from "../components/VideoFeed";
 import { api } from "../services/api";
-import { playAlertSound } from "../services/audioAlert";
+import {
+  playAlertSound,
+  stopAllAlerts,
+  unlockAudio
+} from "../services/audioAlert";
 import { MonitorSocketClient } from "../services/ws";
 
 function StatusPill({ label, active, note }) {
@@ -139,6 +146,8 @@ export default function Monitor() {
   const inFlightRef = useRef(false);
   const inFlightTimerRef = useRef(null);
   const mutedRef = useRef(false);
+  const voiceRef = useRef(true);
+  const volumeRef = useRef(0.8);
   const frameCounterRef = useRef(0);
 
   const [monitoring, setMonitoring] = useState(false);
@@ -150,16 +159,84 @@ export default function Monitor() {
   const [telemetry, setTelemetry] = useState(null);
   const [historySamples, setHistorySamples] = useState([]);
   const [alerts, setAlerts] = useState([]);
+  const [popups, setPopups] = useState([]);
+  const [osPopupEnabled, setOsPopupEnabled] = useState(
+    () => typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted"
+  );
   const [muted, setMuted] = useState(false);
+
+  const pushPopups = useCallback((items) => {
+    const stamped = items.map((item, idx) => ({
+      ...item,
+      _popupId: `${item.incident_id || Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
+      timeLabel: new Date().toLocaleTimeString()
+    }));
+    setPopups((prev) => [...stamped, ...prev].slice(0, 4));
+
+    if (
+      typeof window !== "undefined" &&
+      "Notification" in window &&
+      Notification.permission === "granted"
+    ) {
+      const top = stamped[0];
+      if (top) {
+        try {
+          new Notification(`[${top.severity}] AI Driver Monitoring`, {
+            body: top.summary
+          });
+        } catch {
+          // Ignore notification errors in restricted contexts
+        }
+      }
+    }
+  }, []);
+
+  const dismissPopup = useCallback((popupId) => {
+    setPopups((prev) => prev.filter((p) => p._popupId !== popupId));
+  }, []);
+
+  const acknowledgePopup = useCallback(async (popup) => {
+    stopAllAlerts();
+    dismissPopup(popup._popupId);
+    if (popup.incident_id) {
+      try {
+        await api.acknowledgeIncident(popup.incident_id);
+      } catch {
+        // Ignore if already acknowledged
+      }
+    }
+  }, [dismissPopup]);
+
+  const toggleOsPopups = async () => {
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+    if (Notification.permission === "granted") {
+      setOsPopupEnabled((v) => !v);
+      return;
+    }
+    const perm = await Notification.requestPermission().catch(() => "denied");
+    setOsPopupEnabled(perm === "granted");
+  };
+  const [voiceEnabled, setVoiceEnabled] = useState(true);
+  const [volume, setVolume] = useState(0.8);
+  const [showSoundPanel, setShowSoundPanel] = useState(false);
   const [mirrored, setMirrored] = useState(true);
   const [cameraError, setCameraError] = useState("");
   const [statusError, setStatusError] = useState("");
   const [wsState, setWsState] = useState("disconnected"); // disconnected | connecting | connected
 
-  // Keep mutedRef in sync so WebSocket onMessage never reads stale state
+  // Keep audio refs in sync so WebSocket onMessage never reads stale state
   useEffect(() => {
     mutedRef.current = muted;
+    if (muted) stopAllAlerts();
   }, [muted]);
+
+  useEffect(() => {
+    voiceRef.current = voiceEnabled;
+  }, [voiceEnabled]);
+
+  useEffect(() => {
+    volumeRef.current = volume;
+  }, [volume]);
 
   useEffect(() => {
     api
@@ -213,6 +290,7 @@ export default function Monitor() {
     }
     setMonitoring(false);
     setWsState("disconnected");
+    stopAllAlerts();
     if (sessionId) {
       try {
         await api.stopSession(sessionId);
@@ -245,6 +323,7 @@ export default function Monitor() {
     setFrameCount(0);
     frameCounterRef.current = 0;
     inFlightRef.current = false;
+    unlockAudio();
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -321,7 +400,14 @@ export default function Monitor() {
 
           if (Array.isArray(data.alerts) && data.alerts.length > 0) {
             setAlerts((prev) => [...data.alerts, ...prev].slice(0, 6));
-            playAlertSound(data.alerts[0].severity, mutedRef.current);
+            pushPopups(data.alerts);
+            const top = data.alerts[0];
+            playAlertSound(top.severity, {
+              muted: mutedRef.current,
+              voiceEnabled: voiceRef.current,
+              volume: volumeRef.current,
+              category: top.category
+            });
           }
         }
       }
@@ -374,6 +460,12 @@ export default function Monitor() {
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6">
+      <AlertPopup
+        popups={popups}
+        onDismiss={dismissPopup}
+        onAcknowledge={acknowledgePopup}
+        onMute={() => stopAllAlerts()}
+      />
       {/* Control Header */}
       <div className="panel flex flex-wrap items-center justify-between gap-4 px-5 py-4">
         <div className="space-y-1">
@@ -428,12 +520,28 @@ export default function Monitor() {
           </button>
 
           <button
-            onClick={() => playAlertSound("MEDIUM", false)}
-            className="btn-secondary px-3 py-2 text-xs"
-            title="Test browser speaker alert tone"
+            onClick={() => {
+              unlockAudio();
+              setShowSoundPanel((prev) => !prev);
+            }}
+            className={`btn-secondary px-3 py-2 text-xs ${
+              showSoundPanel ? "border-teal-400/50 text-teal-300" : ""
+            }`}
+            title="Open sound & voice alert controls"
           >
             <Bell className="h-4 w-4" />
-            <span className="hidden sm:inline">Test Sound</span>
+            <span className="hidden sm:inline">Alert Audio</span>
+          </button>
+
+          <button
+            onClick={() => setVoiceEnabled((prev) => !prev)}
+            className={`btn-secondary px-3 py-2 text-xs ${
+              !voiceEnabled ? "border-amber-500/40 text-amber-300" : ""
+            }`}
+            title="Toggle spoken voice warnings"
+          >
+            {voiceEnabled ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
+            <span className="hidden sm:inline">{voiceEnabled ? "Voice On" : "Voice Off"}</span>
           </button>
 
           <button
@@ -460,6 +568,77 @@ export default function Monitor() {
           )}
         </div>
       </div>
+
+      {showSoundPanel && (
+        <div className="panel flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 text-xs">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-bold uppercase tracking-wider text-teal-400">
+              Alert Audio Mixer
+            </span>
+            <label className="flex items-center gap-2 text-slate-300">
+              <span>Volume {Math.round(volume * 100)}%</span>
+              <input
+                type="range"
+                min="0.1"
+                max="1.0"
+                step="0.05"
+                value={volume}
+                onChange={(e) => setVolume(Number(e.target.value))}
+                className="w-28 accent-teal-400"
+              />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {["LOW", "MEDIUM", "HIGH", "CRITICAL"].map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                onClick={() => {
+                  pushPopups([
+                    {
+                      severity: lvl,
+                      category:
+                        lvl === "CRITICAL"
+                          ? "cardiac_distress"
+                          : lvl === "HIGH"
+                          ? "drowsiness"
+                          : "alert_test",
+                      summary: `Sound & popup check (${lvl} alert level)`,
+                      disclaimer: "Manual test popup — not a live AI detection."
+                    }
+                  ]);
+                  playAlertSound(lvl, {
+                    muted: false,
+                    voiceEnabled,
+                    volume,
+                    forceVoice: true
+                  });
+                }}
+                className="btn-secondary px-2.5 py-1.5 text-[11px]"
+              >
+                Test {lvl}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={toggleOsPopups}
+              className={`btn-secondary px-2.5 py-1.5 text-[11px] ${
+                osPopupEnabled ? "border-teal-400/50 text-teal-300" : ""
+              }`}
+              title="Enable desktop browser popup notifications"
+            >
+              {osPopupEnabled ? "OS Popups On" : "Enable OS Popups"}
+            </button>
+            <button
+              type="button"
+              onClick={() => stopAllAlerts()}
+              className="btn-secondary border-rose-500/40 px-2.5 py-1.5 text-[11px] text-rose-300"
+            >
+              Stop Sound
+            </button>
+          </div>
+        </div>
+      )}
 
       {statusError && (
         <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-xs text-rose-200">
@@ -600,35 +779,41 @@ export default function Monitor() {
               </div>
               <div className="space-y-2.5">
                 <MeterRow
-                  label="Unresponsive Timer"
+                  label="Unresponsive (5s max)"
                   valueText={
                     m.unresponsive_duration_s != null
                       ? `${m.unresponsive_duration_s}s`
                       : "--"
                   }
-                  pct={((m.unresponsive_duration_s || 0) / 6.0) * 100}
+                  pct={((m.unresponsive_duration_s || 0) / 5.0) * 100}
                   color="#f43f5e"
                 />
-                <div className="flex justify-between text-xs">
-                  <span className="text-slate-400">Head Droop</span>
-                  <span className="metric-value text-white">
-                    {m.head_droop_duration_s != null
+                <MeterRow
+                  label="Head Droop (2.5s max)"
+                  valueText={
+                    m.head_droop_duration_s != null
                       ? `${m.head_droop_duration_s}s`
-                      : "--"}
-                  </span>
-                </div>
+                      : "--"
+                  }
+                  pct={((m.head_droop_duration_s || 0) / 2.5) * 100}
+                  color="#fb923c"
+                />
+                <MeterRow
+                  label="Lateral Tilt (2.5s max)"
+                  valueText={
+                    m.lateral_collapse_duration_s != null
+                      ? `${m.lateral_collapse_duration_s}s`
+                      : "--"
+                  }
+                  pct={((m.lateral_collapse_duration_s || 0) / 2.5) * 100}
+                  color="#f59e0b"
+                />
                 <div className="flex justify-between text-xs">
                   <span className="text-slate-400">Drop Velocity</span>
                   <span className="metric-value text-white">
                     {m.drop_velocity_norm_per_s != null
                       ? `${m.drop_velocity_norm_per_s}/s`
                       : "--"}
-                  </span>
-                </div>
-                <div className="flex justify-between text-xs">
-                  <span className="text-slate-400">Lateral Collapse</span>
-                  <span className="font-semibold text-white">
-                    {m.lateral_collapse ? "YES" : "NO"}
                   </span>
                 </div>
               </div>

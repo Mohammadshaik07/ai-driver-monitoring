@@ -80,11 +80,22 @@ def test_estimate_head_pose_returns_finite_angles():
         (270.0, 300.0),  # left mouth
         (370.0, 300.0),  # right mouth
     ]
+    down_pts = [
+        (320.0, 285.0),
+        (320.0, 380.0),
+        (240.0, 205.0),
+        (400.0, 205.0),
+        (270.0, 335.0),
+        (370.0, 335.0),
+    ]
     yaw, pitch, roll = estimate_head_pose_angles(pts, 640, 480)
-    assert all(np.isfinite([yaw, pitch, roll]))
+    _yd, pitch_down, _rd = estimate_head_pose_angles(down_pts, 640, 480)
+    assert all(np.isfinite([yaw, pitch, roll, pitch_down]))
     assert -90.0 <= yaw <= 90.0
     assert -90.0 <= pitch <= 90.0
     assert -90.0 <= roll <= 90.0
+    # Looking/nodding DOWN must produce higher (positive-direction) pitch than upright
+    assert pitch_down > pitch
 
 
 def test_analyze_lighting_quality_classes():

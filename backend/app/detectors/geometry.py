@@ -148,7 +148,12 @@ def estimate_head_pose_angles(
             angle = -180.0 - angle
         return max(-90.0, min(90.0, angle))
 
-    return (_fold(yaw), _fold(pitch), _fold(roll))
+    # Negate pitch so nodding/drooping DOWN is positive and looking UP is negative
+    # (matches MODEL_3D_FACE_POINTS coordinate convention where chin has negative Y).
+    pitch_out = _fold(-pitch)
+    yaw_out = _fold(yaw)
+    roll_out = _fold(roll)
+    return (yaw_out, pitch_out, roll_out)
 
 
 def compute_sway_metrics(

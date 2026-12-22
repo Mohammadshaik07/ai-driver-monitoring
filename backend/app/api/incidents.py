@@ -92,6 +92,54 @@ def acknowledge_incident(
     return IncidentResponse.from_orm(inc)
 
 
+@router.delete("/reset")
+def reset_monitoring_data(
+    scope: str = Query(default="mine", description="'mine' or 'all' (admin only)"),
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Delete recorded incidents, alert logs, and completed sessions safely."""
+    reset_all = scope.lower() == "all" and user.role == "admin"
+    if scope.lower() == "all" and user.role != "admin":
+        raise HTTPException(status_code=403, detail="Admin role required to reset all fleet data.")
+
+    if reset_all:
+        deleted_logs = db.query(AlertLog).delete(synchronize_session=False)
+        deleted_incidents = db.query(Incident).delete(synchronize_session=False)
+        deleted_sessions = db.query(MonitoringSession).filter(
+            MonitoringSession.status != "active"
+        ).delete(synchronize_session=False)
+    else:
+        profile = get_or_create_driver_profile(user, db)
+        inc_ids = [
+            row[0]
+            for row in db.query(Incident.id)
+            .filter(Incident.driver_id == profile.id)
+            .all()
+        ]
+        deleted_logs = 0
+        if inc_ids:
+            deleted_logs = db.query(AlertLog).filter(
+                AlertLog.incident_id.in_(inc_ids)
+            ).delete(synchronize_session=False)
+        deleted_incidents = db.query(Incident).filter(
+            Incident.driver_id == profile.id
+        ).delete(synchronize_session=False)
+        deleted_sessions = db.query(MonitoringSession).filter(
+            MonitoringSession.driver_id == profile.id,
+            MonitoringSession.status != "active",
+        ).delete(synchronize_session=False)
+
+    db.commit()
+    return {
+        "status": "reset_complete",
+        "scope": "all" if reset_all else "mine",
+        "deleted_incidents": deleted_incidents,
+        "deleted_alert_logs": deleted_logs,
+        "deleted_sessions": deleted_sessions,
+    }
+
+
 @router.get("/export/csv")
 def export_incidents_csv(
     user: User = Depends(get_current_user),

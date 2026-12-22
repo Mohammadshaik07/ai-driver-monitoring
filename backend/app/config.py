@@ -62,15 +62,15 @@ class Settings:
 
     # AI model paths
     yolo_model_path: str = field(
-        default_factory=lambda: os.getenv("YOLO_MODEL_PATH", "ml/weights/yolo11n.pt")
+        default_factory=lambda: os.getenv("YOLO_MODEL_PATH", "ml/weights/yolov8n.pt")
     )
     alcohol_yolo_model_path: str = field(
         default_factory=lambda: os.getenv(
-            "ALCOHOL_YOLO_MODEL_PATH", "ml/weights/alcohol_yolo11n.pt"
+            "ALCOHOL_YOLO_MODEL_PATH", "ml/weights/alcohol_yolov8n.pt"
         )
     )
     yolo_confidence: float = field(
-        default_factory=lambda: _env_float("YOLO_CONFIDENCE", 0.40)
+        default_factory=lambda: _env_float("YOLO_CONFIDENCE", 0.35)
     )
     use_custom_eye_cnn: bool = field(
         default_factory=lambda: _env_bool("USE_CUSTOM_EYE_CNN", False)
