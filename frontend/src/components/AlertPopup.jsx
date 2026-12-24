@@ -55,7 +55,7 @@ function PopupItem({ popup, onDismiss, onAcknowledge, onMute }) {
   return (
     <div
       role="alert"
-      className={`animate-popup-in pointer-events-auto relative overflow-hidden rounded-xl border bg-gradient-to-br backdrop-blur-xl ${style.border} ${style.bg} ${style.glow}`}
+      className={`keep-dark animate-popup-in pointer-events-auto relative overflow-hidden rounded-xl border bg-gradient-to-br backdrop-blur-xl ${style.border} ${style.bg} ${style.glow}`}
     >
       <div className="space-y-2 p-3">
         <div className="flex items-start justify-between gap-2">

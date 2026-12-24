@@ -157,3 +157,158 @@
   stroke-dasharray: 240;
   animation: dms-ecg-flow 1.15s linear infinite;
 }
+
+/* =========================================================
+   Light Theme Overrides (html[data-theme="light"])
+   Preserves dark styling inside .keep-dark media/canvas areas
+   and solid colored CTA buttons.
+   ========================================================= */
+html[data-theme="light"] body {
+  background-color: #eef6f6;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 10% -10%, rgba(20, 184, 166, 0.14), transparent 60%),
+    radial-gradient(ellipse 65% 45% at 90% 10%, rgba(14, 165, 233, 0.1), transparent 55%),
+    linear-gradient(to right, rgba(15, 118, 110, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 118, 110, 0.06) 1px, transparent 1px);
+  color: #0f172a;
+}
+
+html[data-theme="light"] header {
+  background-color: rgba(255, 255, 255, 0.9) !important;
+  border-color: rgba(15, 118, 110, 0.16) !important;
+  box-shadow: 0 4px 18px -10px rgba(15, 23, 42, 0.12);
+}
+
+html[data-theme="light"] .panel:not(.keep-dark) {
+  background-color: rgba(255, 255, 255, 0.92);
+  border-color: rgba(15, 118, 110, 0.18);
+  box-shadow: 0 10px 26px -14px rgba(15, 23, 42, 0.14);
+}
+
+html[data-theme="light"] .panel-interactive:not(.keep-dark):hover {
+  background-color: #ffffff;
+  border-color: rgba(13, 148, 136, 0.45);
+}
+
+html[data-theme="light"] .btn-secondary {
+  background-color: #ffffff;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+html[data-theme="light"] .btn-secondary:hover {
+  background-color: #f0fdfa;
+  border-color: #14b8a6;
+  color: #0f766e;
+}
+
+html[data-theme="light"] .input-field {
+  background-color: #ffffff;
+  border-color: #cbd5e1;
+  color: #0f172a;
+}
+
+html[data-theme="light"] .input-field::placeholder {
+  color: #64748b;
+}
+
+/* Soft light surfaces replacing dark cockpit Tailwind utilities */
+html[data-theme="light"] [class*="bg-cockpit-950"]:not(.keep-dark):not(.keep-dark *),
+html[data-theme="light"] [class*="bg-cockpit-900"]:not(.keep-dark):not(.keep-dark *),
+html[data-theme="light"] [class*="bg-cockpit-800"]:not(.keep-dark):not(.keep-dark *) {
+  background-color: rgba(241, 248, 248, 0.92);
+}
+
+html[data-theme="light"] [class*="border-cockpit-"]:not(.keep-dark):not(.keep-dark *) {
+  border-color: rgba(15, 118, 110, 0.2);
+}
+
+/* Crisp dark typography on light backgrounds (skip .keep-dark & solid colored buttons) */
+html[data-theme="light"] .text-slate-100:not(.keep-dark):not(.keep-dark *),
+html[data-theme="light"] .text-slate-200:not(.keep-dark):not(.keep-dark *) {
+  color: #0f172a;
+}
+
+html[data-theme="light"] .text-slate-300:not(.keep-dark):not(.keep-dark *) {
+  color: #334155;
+}
+
+html[data-theme="light"] .text-slate-400:not(.keep-dark):not(.keep-dark *),
+html[data-theme="light"] .text-slate-500:not(.keep-dark):not(.keep-dark *) {
+  color: #475569;
+}
+
+html[data-theme="light"] h1.text-white:not(.keep-dark *),
+html[data-theme="light"] h2.text-white:not(.keep-dark *),
+html[data-theme="light"] h3.text-white:not(.keep-dark *),
+html[data-theme="light"] h4.text-white:not(.keep-dark *),
+html[data-theme="light"] p.text-white:not(.keep-dark *),
+html[data-theme="light"] span.text-white:not(.keep-dark *):not([class*="bg-teal-"]):not([class*="bg-rose-"]):not([class*="bg-emerald-"]):not([class*="bg-orange-"]):not([class*="bg-amber-"]):not([class*="from-teal-"]):not([class*="from-rose-"]),
+html[data-theme="light"] .metric-value.text-white:not(.keep-dark *) {
+  color: #0f172a;
+}
+
+html[data-theme="light"] .text-teal-300:not(.keep-dark *),
+html[data-theme="light"] .text-teal-400:not(.keep-dark *) {
+  color: #0f766e;
+}
+
+html[data-theme="light"] .text-emerald-300:not(.keep-dark *),
+html[data-theme="light"] .text-emerald-200:not(.keep-dark *) {
+  color: #047857;
+}
+
+html[data-theme="light"] .text-amber-200:not(.keep-dark *),
+html[data-theme="light"] .text-amber-300:not(.keep-dark *) {
+  color: #b45309;
+}
+
+html[data-theme="light"] .text-rose-200:not(.keep-dark *),
+html[data-theme="light"] .text-rose-300:not(.keep-dark *) {
+  color: #be123c;
+}
+
+html[data-theme="light"] .text-sky-300:not(.keep-dark *) {
+  color: #0369a1;
+}
+
+html[data-theme="light"] .keep-dark .text-white {
+  color: #ffffff;
+}
+
+html[data-theme="light"] .keep-dark .text-slate-100 {
+  color: #f1f5f9;
+}
+
+html[data-theme="light"] .keep-dark .text-slate-200 {
+  color: #e2e8f0;
+}
+
+html[data-theme="light"] .keep-dark .text-slate-300 {
+  color: #cbd5e1;
+}
+
+html[data-theme="light"] .keep-dark .text-slate-400 {
+  color: #94a3b8;
+}
+
+html[data-theme="light"] .keep-dark .text-teal-300,
+html[data-theme="light"] .keep-dark .text-teal-400 {
+  color: #5eead4;
+}
+
+html[data-theme="light"] ::-webkit-scrollbar-track {
+  background: #e6f2f2;
+}
+
+html[data-theme="light"] ::-webkit-scrollbar-thumb {
+  background: #94a3b8;
+}
+
+/* Keep solid teal/rose/emerald action buttons crisp white in Light mode */
+html[data-theme="light"] .btn-primary,
+html[data-theme="light"] .btn-danger,
+html[data-theme="light"] button.bg-teal-500,
+html[data-theme="light"] button.bg-teal-600 {
+  color: #ffffff !important;
+}

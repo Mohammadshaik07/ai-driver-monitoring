@@ -10,6 +10,7 @@ import {
   Video
 } from "lucide-react";
 import { api, clearAuthSession } from "../services/api";
+import ThemeToggle from "./ThemeToggle";
 
 export default function Navbar({ user, onLogout }) {
   const navigate = useNavigate();
@@ -137,7 +138,8 @@ export default function Navbar({ user, onLogout }) {
           )}
         </nav>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
+          <ThemeToggle />
           <NavLink
             to="/profile"
             className="hidden items-center gap-2.5 rounded-xl px-2 py-1 transition hover:bg-cockpit-800/70 sm:flex"

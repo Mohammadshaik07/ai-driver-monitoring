@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import DisclaimerBanner from "../components/DisclaimerBanner";
 import HighwayBackground from "../components/HighwayBackground";
+import ThemeToggle from "../components/ThemeToggle";
 import { api, clearAuthSession, setAuthSession } from "../services/api";
 
 export default function Login({ onAuth, initialMode = "login" }) {
@@ -172,6 +173,7 @@ export default function Login({ onAuth, initialMode = "login" }) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <ThemeToggle />
             <button
               type="button"
               onClick={() => scrollTo("modules")}
@@ -218,7 +220,7 @@ export default function Login({ onAuth, initialMode = "login" }) {
 
       {/* Hero Section (Inspired by Reference Layout) */}
       <section
-        className="relative overflow-hidden border-b border-cockpit-700/60"
+        className="keep-dark relative overflow-hidden border-b border-cockpit-700/60"
         style={{ position: "relative", minHeight: "calc(100vh - 64px)" }}
       >
         {/* Live 60 FPS animated highway & driving vehicle backdrop */}

@@ -134,7 +134,7 @@ export default function VideoFeed({
     telemetry?.drowsiness?.face_detected === false;
 
   return (
-    <div className="panel relative aspect-[4/3] w-full overflow-hidden bg-cockpit-950 sm:aspect-video">
+    <div className="keep-dark panel relative aspect-[4/3] w-full overflow-hidden bg-cockpit-950 sm:aspect-video">
       {/* Subtle inner frame */}
       <video
         ref={videoRef}

@@ -542,7 +542,7 @@ export default function Driver3DAvatar({
         </div>
       </div>
 
-      <div className="relative overflow-hidden rounded-xl border border-cockpit-700/80 bg-cockpit-950">
+      <div className="keep-dark relative overflow-hidden rounded-xl border border-cockpit-700/80 bg-cockpit-950">
         <canvas
           ref={canvasRef}
           onPointerDown={handlePointerDown}
