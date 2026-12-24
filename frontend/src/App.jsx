@@ -6,6 +6,7 @@ import History from "./pages/History";
 import Login from "./pages/Login";
 import Monitor from "./pages/Monitor";
 import Profile from "./pages/Profile";
+import Settings from "./pages/Settings";
 import { getStoredToken, getStoredUser } from "./services/api";
 
 function ProtectedRoute({ user, adminOnly = false, children }) {
@@ -63,6 +64,14 @@ export default function App() {
             element={
               <ProtectedRoute user={user}>
                 <Profile />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/settings"
+            element={
+              <ProtectedRoute user={user}>
+                <Settings />
               </ProtectedRoute>
             }
           />

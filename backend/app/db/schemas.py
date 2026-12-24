@@ -27,6 +27,7 @@ class UserResponse(BaseModel):
     full_name: str
     role: str
     is_active: bool
+    two_factor_enabled: bool = False
     created_at: datetime
 
     class Config:
@@ -37,6 +38,33 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserResponse
+
+
+class Verify2FARequest(BaseModel):
+    challenge_token: str
+    code: str = Field(..., min_length=6, max_length=6)
+
+
+class Resend2FARequest(BaseModel):
+    challenge_token: str
+
+
+class ConfirmEnable2FARequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=6)
+
+
+class Disable2FARequest(BaseModel):
+    password: str = Field(..., min_length=1)
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=255)
+
+
+class ResetPasswordRequest(BaseModel):
+    challenge_token: str
+    code: str = Field(..., min_length=6, max_length=6)
+    new_password: str = Field(..., min_length=6, max_length=128)
 
 
 class DriverProfileUpdate(BaseModel):

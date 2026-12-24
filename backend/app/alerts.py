@@ -1,26 +1,29 @@
-"""Intelligent alert manager with honest external-provider status reporting.
+"""Intelligent alert manager with continuous-critical escalation & honest status reporting.
 
 Supports:
-- In-app WebSocket alert payloads
-- Tiered audio cue directive for frontend Web Audio API
-- Twilio SMS emergency notification (reports `dry_run` when credentials are empty)
-- SMTP email emergency notification (reports `dry_run` when credentials are empty)
+- In-app WebSocket popup alert payloads
+- Tiered audio & voice alert directives for frontend
+- Continuous CRITICAL streak detection (escalates to ALL emergency contacts via
+  Twilio SMS + SMTP Email when >= 2 critical alerts occur inside 120 s)
+- Honest `sent` / `dry_run` / `failed` delivery audit logs (never fakes sends)
 """
 from __future__ import annotations
 
 import json
 import smtplib
+import time
 import urllib.parse
 import urllib.request
 from base64 import b64encode
+from collections import deque
 from email.message import EmailMessage
-from typing import Any, Dict, List, Optional
+from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from app.risk_engine import TriggeredRiskEvent
 
 
 class AlertManager:
-    """Routes triggered risk events to configured notification channels."""
+    """Routes triggered risk events to in-app, audio, SMS, and email channels."""
 
     def __init__(
         self,
@@ -32,6 +35,9 @@ class AlertManager:
         smtp_user: str = "",
         smtp_password: str = "",
         smtp_from_email: str = "",
+        critical_streak_threshold: int = 2,
+        critical_window_s: float = 120.0,
+        escalation_cooldown_s: float = 180.0,
     ) -> None:
         self.twilio_account_sid = twilio_account_sid.strip()
         self.twilio_auth_token = twilio_auth_token.strip()
@@ -41,6 +47,13 @@ class AlertManager:
         self.smtp_user = smtp_user.strip()
         self.smtp_password = smtp_password
         self.smtp_from_email = smtp_from_email.strip()
+
+        self.critical_streak_threshold = max(1, int(critical_streak_threshold))
+        self.critical_window_s = float(critical_window_s)
+        self.escalation_cooldown_s = float(escalation_cooldown_s)
+
+        self._critical_history: Dict[str, Deque[float]] = {}
+        self._last_escalation_ts: Dict[str, float] = {}
 
     @property
     def sms_configured(self) -> bool:
@@ -53,6 +66,10 @@ class AlertManager:
     @property
     def email_configured(self) -> bool:
         return bool(self.smtp_host and self.smtp_from_email)
+
+    def reset_session(self, session_key: str) -> None:
+        self._critical_history.pop(session_key, None)
+        self._last_escalation_ts.pop(session_key, None)
 
     def get_channel_status(self) -> Dict[str, str]:
         return {
@@ -71,20 +88,57 @@ class AlertManager:
         }
         return mapping.get(severity.upper(), "none")
 
-    def build_alert_message(self, event: TriggeredRiskEvent, driver_name: str) -> str:
+    def build_alert_message(
+        self,
+        event: TriggeredRiskEvent,
+        driver_name: str,
+        vehicle_id: str = "",
+        driver_phone: str = "",
+        critical_streak: int = 0,
+        escalated: bool = False,
+    ) -> str:
+        header = (
+            "[EMERGENCY ESCALATION - STREAK x{0}]".format(critical_streak)
+            if escalated
+            else "[DMS {0}]".format(event.severity)
+        )
+        vehicle_part = " | Vehicle: {0}".format(vehicle_id) if vehicle_id else ""
+        phone_part = " | Driver Phone: {0}".format(driver_phone) if driver_phone else ""
         msg = (
-            "[DMS {severity}] Driver: {driver}. {summary} "
-            "(Score: {score:.1f}/100, Duration: {dur:.1f}s)."
+            "{header} Driver: {driver}{veh}{phone}. {summary} "
+            "(Risk Score: {score:.1f}/100, Duration: {dur:.1f}s)."
         ).format(
-            severity=event.severity,
+            header=header,
             driver=driver_name,
+            veh=vehicle_part,
+            phone=phone_part,
             summary=event.summary,
             score=event.risk_score,
             dur=event.duration_seconds,
         )
+        if escalated:
+            msg += " Continuous critical alerts detected. Please check on the driver immediately."
         if event.disclaimer:
-            msg += " Note: " + event.disclaimer
+            msg += " Disclaimer: " + event.disclaimer
         return msg
+
+    def _update_critical_streak(self, session_key: str, timestamp: float) -> Tuple[int, bool]:
+        """Track continuous CRITICAL events and return (streak_count, should_escalate)."""
+        hist = self._critical_history.setdefault(session_key, deque())
+        cutoff = timestamp - self.critical_window_s
+        while hist and hist[0] < cutoff:
+            hist.popleft()
+        hist.append(timestamp)
+        streak = len(hist)
+
+        if streak < self.critical_streak_threshold:
+            return streak, False
+
+        last_esc = self._last_escalation_ts.get(session_key)
+        if last_esc is None or (timestamp - last_esc) >= self.escalation_cooldown_s:
+            self._last_escalation_ts[session_key] = timestamp
+            return streak, True
+        return streak, False
 
     def send_sms(self, to_phone: str, body: str) -> Dict[str, str]:
         if not to_phone:
@@ -94,7 +148,7 @@ class AlertManager:
                 "channel": "sms",
                 "recipient": to_phone,
                 "status": "dry_run",
-                "error": "Twilio credentials not configured; alert logged locally only.",
+                "error": "Twilio credentials not configured in .env; logged locally only.",
             }
         try:
             url = "https://api.twilio.com/2010-04-01/Accounts/{0}/Messages.json".format(
@@ -128,7 +182,7 @@ class AlertManager:
                 "channel": "email",
                 "recipient": to_email,
                 "status": "dry_run",
-                "error": "SMTP credentials not configured; alert logged locally only.",
+                "error": "SMTP credentials not configured in .env; logged locally only.",
             }
         try:
             msg = EmailMessage()
@@ -139,7 +193,7 @@ class AlertManager:
             with smtplib.SMTP(self.smtp_host, self.smtp_port, timeout=10) as server:
                 server.starttls()
                 if self.smtp_user and self.smtp_password:
-                    server.login(self.smtp_user, self.smtp_password)
+                    server.login(self.smtp_user, self.smtp_password.replace(" ", ""))
                 server.send_message(msg)
             return {"channel": "email", "recipient": to_email, "status": "sent", "error": ""}
         except Exception as exc:
@@ -149,10 +203,33 @@ class AlertManager:
         self,
         event: TriggeredRiskEvent,
         driver_name: str,
-        emergency_contacts: Optional[List[Dict[str, str]]] = None,
+        emergency_contacts: Optional[List[Dict[str, Any]]] = None,
+        session_key: str = "default",
+        timestamp: Optional[float] = None,
+        vehicle_id: str = "",
+        driver_phone: str = "",
+        force_escalate: bool = False,
     ) -> Dict[str, Any]:
-        """Dispatch an event to in-app, audio, and (for HIGH/CRITICAL) contacts."""
-        message = self.build_alert_message(event, driver_name)
+        """Dispatch alert; escalate to ALL emergency contacts on continuous CRITICAL alerts."""
+        ts = float(timestamp if timestamp is not None else time.time())
+        critical_streak = 0
+        escalated = False
+
+        if event.severity == "CRITICAL":
+            critical_streak, escalated = self._update_critical_streak(session_key, ts)
+        if force_escalate:
+            escalated = True
+            critical_streak = max(critical_streak, self.critical_streak_threshold)
+
+        message = self.build_alert_message(
+            event,
+            driver_name=driver_name,
+            vehicle_id=vehicle_id,
+            driver_phone=driver_phone,
+            critical_streak=critical_streak,
+            escalated=escalated,
+        )
+
         logs: List[Dict[str, str]] = [
             {
                 "channel": "in_app",
@@ -168,15 +245,44 @@ class AlertManager:
             },
         ]
 
-        if event.severity in ("HIGH", "CRITICAL") and emergency_contacts:
-            subject = "[DMS {0}] Driver Safety Alert — {1}".format(
-                event.severity, event.category.replace("_", " ").title()
+        sorted_contacts = sorted(
+            emergency_contacts or [],
+            key=lambda c: int(c.get("priority", 99)),
+        )
+
+        should_notify_contacts = bool(sorted_contacts) and (
+            escalated or event.severity == "HIGH"
+        )
+        if should_notify_contacts:
+            targets = sorted_contacts if escalated else sorted_contacts[:1]
+            prefix = (
+                "EMERGENCY ESCALATION" if escalated else "Driver Safety Alert"
             )
-            for contact in emergency_contacts:
+            subject = "[AI Driver Monitoring - {0}] {1} ({2})".format(
+                prefix,
+                event.category.replace("_", " ").title(),
+                driver_name,
+            )
+            for contact in targets:
                 if contact.get("phone"):
-                    logs.append(self.send_sms(contact["phone"], message))
+                    logs.append(self.send_sms(str(contact["phone"]), message))
                 if contact.get("email"):
-                    logs.append(self.send_email(contact["email"], subject, message))
+                    logs.append(self.send_email(str(contact["email"]), subject, message))
+
+        if escalated:
+            escalation_status = (
+                "sent"
+                if any(l["channel"] in ("sms", "email") and l["status"] == "sent" for l in logs)
+                else "dry_run"
+                if any(l["channel"] in ("sms", "email") and l["status"] == "dry_run" for l in logs)
+                else "no_contacts_configured"
+            )
+        elif event.severity == "CRITICAL":
+            escalation_status = "watching_streak_{0}_of_{1}".format(
+                critical_streak, self.critical_streak_threshold
+            )
+        else:
+            escalation_status = "none"
 
         return {
             "category": event.category,
@@ -186,5 +292,8 @@ class AlertManager:
             "audio_pattern": self.audio_pattern_for_severity(event.severity),
             "disclaimer": event.disclaimer,
             "explanation_json": json.dumps(event.explanation),
+            "critical_streak": critical_streak,
+            "escalated": escalated,
+            "escalation_status": escalation_status,
             "delivery_logs": logs,
         }

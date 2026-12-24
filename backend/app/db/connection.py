@@ -33,7 +33,8 @@ def get_db() -> Generator:
 def _ensure_migrations() -> None:
     """Apply lightweight additive column migrations on existing databases."""
     inspector = inspect(engine)
-    if "driver_profiles" in inspector.get_table_names():
+    tables = set(inspector.get_table_names())
+    if "driver_profiles" in tables:
         columns = {col["name"] for col in inspector.get_columns("driver_profiles")}
         if "avatar_url" not in columns:
             with engine.begin() as conn:
@@ -41,6 +42,16 @@ def _ensure_migrations() -> None:
                     text(
                         "ALTER TABLE driver_profiles "
                         "ADD COLUMN avatar_url VARCHAR(255) NOT NULL DEFAULT ''"
+                    )
+                )
+    if "users" in tables:
+        user_cols = {col["name"] for col in inspector.get_columns("users")}
+        if "two_factor_enabled" not in user_cols:
+            with engine.begin() as conn:
+                conn.execute(
+                    text(
+                        "ALTER TABLE users "
+                        "ADD COLUMN two_factor_enabled BOOLEAN NOT NULL DEFAULT 0"
                     )
                 )
 

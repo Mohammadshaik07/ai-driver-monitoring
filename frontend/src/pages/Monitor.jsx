@@ -30,6 +30,7 @@ import {
   stopAllAlerts,
   unlockAudio
 } from "../services/audioAlert";
+import { loadPreferences } from "../services/preferences";
 import { MonitorSocketClient } from "../services/ws";
 
 function StatusPill({ label, active, note }) {
@@ -160,10 +161,18 @@ export default function Monitor() {
   const [historySamples, setHistorySamples] = useState([]);
   const [alerts, setAlerts] = useState([]);
   const [popups, setPopups] = useState([]);
+  const [initialPrefs] = useState(() => loadPreferences());
+  const frameIntervalRef = useRef(initialPrefs.frameIntervalMs);
+  const jpegQualityRef = useRef(initialPrefs.jpegQuality);
+
   const [osPopupEnabled, setOsPopupEnabled] = useState(
-    () => typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted"
+    () =>
+      Boolean(initialPrefs.osPopups) &&
+      typeof window !== "undefined" &&
+      "Notification" in window &&
+      Notification.permission === "granted"
   );
-  const [muted, setMuted] = useState(false);
+  const [muted, setMuted] = useState(!initialPrefs.audioEnabled);
 
   const pushPopups = useCallback((items) => {
     const stamped = items.map((item, idx) => ({
@@ -216,10 +225,10 @@ export default function Monitor() {
     const perm = await Notification.requestPermission().catch(() => "denied");
     setOsPopupEnabled(perm === "granted");
   };
-  const [voiceEnabled, setVoiceEnabled] = useState(true);
-  const [volume, setVolume] = useState(0.8);
+  const [voiceEnabled, setVoiceEnabled] = useState(initialPrefs.voiceEnabled);
+  const [volume, setVolume] = useState(initialPrefs.volume);
   const [showSoundPanel, setShowSoundPanel] = useState(false);
-  const [mirrored, setMirrored] = useState(true);
+  const [mirrored, setMirrored] = useState(initialPrefs.mirrored);
   const [cameraError, setCameraError] = useState("");
   const [statusError, setStatusError] = useState("");
   const [wsState, setWsState] = useState("disconnected"); // disconnected | connecting | connected
@@ -259,8 +268,23 @@ export default function Monitor() {
         prev ? { ...prev, avatar_url: e.detail?.avatarUrl || "" } : prev
       );
     };
+    const onPrefs = (e) => {
+      const p = e.detail;
+      if (!p) return;
+      setMirrored(Boolean(p.mirrored));
+      setMuted(!p.audioEnabled);
+      setVoiceEnabled(Boolean(p.voiceEnabled));
+      setVolume(Number(p.volume) || 0.8);
+      setOsPopupEnabled(Boolean(p.osPopups));
+      frameIntervalRef.current = Number(p.frameIntervalMs) || 160;
+      jpegQualityRef.current = Number(p.jpegQuality) || 0.72;
+    };
     window.addEventListener("dms:avatar-updated", onAvatar);
-    return () => window.removeEventListener("dms:avatar-updated", onAvatar);
+    window.addEventListener("dms:prefs-updated", onPrefs);
+    return () => {
+      window.removeEventListener("dms:avatar-updated", onAvatar);
+      window.removeEventListener("dms:prefs-updated", onPrefs);
+    };
   }, []);
 
   const stopMonitoring = useCallback(async () => {
@@ -431,7 +455,7 @@ export default function Monitor() {
       c.height = Math.round(vh * scale);
       const ctx = c.getContext("2d");
       ctx.drawImage(video, 0, 0, c.width, c.height);
-      const b64 = c.toDataURL("image/jpeg", 0.72);
+      const b64 = c.toDataURL("image/jpeg", jpegQualityRef.current || 0.72);
 
       const sent = client.sendFrame(b64, Date.now() / 1000);
       if (sent) {
@@ -441,7 +465,7 @@ export default function Monitor() {
           inFlightRef.current = false;
         }, 2500);
       }
-    }, 160);
+    }, frameIntervalRef.current || 160);
 
     setMonitoring(true);
   };
@@ -463,6 +487,7 @@ export default function Monitor() {
       <AlertPopup
         popups={popups}
         onDismiss={dismissPopup}
+        onClearAll={() => setPopups([])}
         onAcknowledge={acknowledgePopup}
         onMute={() => stopAllAlerts()}
       />

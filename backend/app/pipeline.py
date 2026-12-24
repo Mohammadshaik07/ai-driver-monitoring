@@ -13,6 +13,7 @@ from app.config import settings
 from app.detectors.alcohol import AlcoholRiskDetector
 from app.detectors.distress import DistressDetector
 from app.detectors.drowsiness import DrowsinessDetector
+from app.detectors.enhancement import enhance_low_light_frame
 from app.detectors.geometry import analyze_lighting_quality
 from app.risk_engine import RiskConfig, RiskEngine
 
@@ -111,15 +112,16 @@ class MonitoringPipeline:
         start_wall = time.perf_counter()
         ts = timestamp if timestamp is not None else time.time()
 
-        lighting = analyze_lighting_quality(frame_bgr)
-        drowsy_res = self.drowsiness.detect(frame_bgr, ts)
+        lighting_raw = analyze_lighting_quality(frame_bgr)
+        proc_frame, lighting = enhance_low_light_frame(frame_bgr, lighting_raw)
+        drowsy_res = self.drowsiness.detect(proc_frame, ts)
 
         pose: Optional[tuple] = None
         if drowsy_res.yaw is not None and drowsy_res.pitch is not None and drowsy_res.roll is not None:
             pose = (drowsy_res.yaw, drowsy_res.pitch, drowsy_res.roll)
         nose_x = drowsy_res.nose_tip_norm[0] if drowsy_res.nose_tip_norm else None
 
-        alcohol_res = self.alcohol.detect(frame_bgr, pose, nose_x, ts)
+        alcohol_res = self.alcohol.detect(proc_frame, pose, nose_x, ts)
         distress_res = self.distress.detect(
             face_detected=drowsy_res.face_detected,
             nose_tip_norm=drowsy_res.nose_tip_norm,

@@ -7,6 +7,7 @@ import {
   Camera,
   Check,
   Eye,
+  EyeOff,
   HeartPulse,
   Lock,
   Mail,
@@ -17,7 +18,7 @@ import {
 } from "lucide-react";
 import DisclaimerBanner from "../components/DisclaimerBanner";
 import HighwayBackground from "../components/HighwayBackground";
-import { api, setAuthSession } from "../services/api";
+import { api, clearAuthSession, setAuthSession } from "../services/api";
 
 export default function Login({ onAuth, initialMode = "login" }) {
   const navigate = useNavigate();
@@ -26,6 +27,8 @@ export default function Login({ onAuth, initialMode = "login" }) {
   useEffect(() => {
     setMode(initialMode);
     setError("");
+    setTwoFA(null);
+    setOtpCode("");
   }, [initialMode]);
   const [form, setForm] = useState({
     email: "",
@@ -38,14 +41,46 @@ export default function Login({ onAuth, initialMode = "login" }) {
   });
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [twoFA, setTwoFA] = useState(null); // { challenge_token, masked_email, delivery_mode, purpose }
+  const [otpCode, setOtpCode] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [resendWait, setResendWait] = useState(0);
+
+  useEffect(() => {
+    if (resendWait <= 0) return undefined;
+    const t = setTimeout(() => setResendWait((w) => w - 1), 1000);
+    return () => clearTimeout(t);
+  }, [resendWait]);
 
   const update = (key) => (e) =>
     setForm((prev) => ({ ...prev, [key]: e.target.value }));
 
-  const fillDemo = (email, password, role = "driver") => {
+  const quickLogin = async (email, password) => {
     setMode("login");
     setError("");
-    setForm((prev) => ({ ...prev, email, password, role }));
+    setForm((prev) => ({ ...prev, email, password }));
+    setLoading(true);
+    try {
+      clearAuthSession();
+      const res = await api.login(email, password);
+      if (res.requires_2fa) {
+        setTwoFA(res);
+        setOtpCode("");
+        setResendWait(30);
+        return;
+      }
+      setAuthSession(res.access_token, res.user);
+      onAuth?.(res.user);
+      navigate(res.user.role === "admin" ? "/admin" : "/monitor");
+    } catch (err) {
+      setError(
+        err.message ||
+          "Could not connect to backend at http://localhost:8000. Run start.bat and retry."
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleSubmit = async (e) => {
@@ -53,17 +88,66 @@ export default function Login({ onAuth, initialMode = "login" }) {
     setError("");
     setLoading(true);
     try {
+      clearAuthSession();
+      const emailClean = form.email.trim();
       const res =
-        mode === "login"
-          ? await api.login(form.email, form.password)
-          : await api.register(form);
+        mode === "forgot"
+          ? await api.forgotPassword(emailClean)
+          : mode === "login"
+          ? await api.login(emailClean, form.password)
+          : await api.register({ ...form, email: emailClean });
+      if (res.requires_2fa) {
+        setTwoFA(res);
+        setOtpCode("");
+        setNewPassword("");
+        setResendWait(30);
+        return;
+      }
       setAuthSession(res.access_token, res.user);
       onAuth?.(res.user);
       navigate(res.user.role === "admin" ? "/admin" : "/monitor");
     } catch (err) {
+      const msg = err.message || "Authentication failed.";
       setError(
-        err.message || "Authentication failed. Please ensure the backend server is running."
+        err.status === 401
+          ? `${msg} Check caps lock or use Driver Demo / Admin Demo below.`
+          : msg
       );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleVerify2FA = async (e) => {
+    e.preventDefault();
+    if (!twoFA) return;
+    setError("");
+    setLoading(true);
+    try {
+      const res =
+        twoFA.purpose === "reset_password"
+          ? await api.resetPassword(twoFA.challenge_token, otpCode.trim(), newPassword)
+          : await api.verify2FA(twoFA.challenge_token, otpCode.trim());
+      setAuthSession(res.access_token, res.user);
+      onAuth?.(res.user);
+      navigate(res.user.role === "admin" ? "/admin" : "/monitor");
+    } catch (err) {
+      setError(err.message || "Invalid verification code.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleResend2FA = async () => {
+    if (!twoFA || resendWait > 0) return;
+    setError("");
+    setLoading(true);
+    try {
+      const res = await api.resend2FA(twoFA.challenge_token);
+      setTwoFA((prev) => ({ ...prev, ...res }));
+      setResendWait(30);
+    } catch (err) {
+      setError(err.message || "Could not resend code.");
     } finally {
       setLoading(false);
     }
@@ -106,6 +190,9 @@ export default function Login({ onAuth, initialMode = "login" }) {
               type="button"
               onClick={() => {
                 setMode("register");
+                setTwoFA(null);
+                setOtpCode("");
+                setError("");
                 scrollTo("auth-card");
               }}
               className="inline-flex items-center gap-1.5 rounded-full border border-teal-400/40 bg-teal-500/10 px-4 py-2 text-xs font-semibold text-teal-400 transition hover:bg-teal-500/20"
@@ -116,6 +203,9 @@ export default function Login({ onAuth, initialMode = "login" }) {
               type="button"
               onClick={() => {
                 setMode("login");
+                setTwoFA(null);
+                setOtpCode("");
+                setError("");
                 scrollTo("auth-card");
               }}
               className="inline-flex items-center gap-1.5 rounded-full bg-teal-500 px-4 py-2 text-xs font-semibold text-white shadow-glow transition hover:bg-teal-400"
@@ -168,11 +258,12 @@ export default function Login({ onAuth, initialMode = "login" }) {
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <button
                 type="button"
-                onClick={() => fillDemo("driver@dms.local", "Driver@123", "driver")}
-                className="inline-flex items-center gap-2 rounded-xl bg-teal-500 px-6 py-3 text-sm font-semibold text-white shadow-glow transition hover:bg-teal-400 active:scale-[0.98]"
+                disabled={loading}
+                onClick={() => quickLogin("driver@dms.local", "Driver@123")}
+                className="inline-flex items-center gap-2 rounded-xl bg-teal-500 px-6 py-3 text-sm font-semibold text-white shadow-glow transition hover:bg-teal-400 active:scale-[0.98] disabled:opacity-60"
               >
                 <Sparkles className="h-4 w-4" />
-                Try Driver Demo
+                {loading ? "Signing in..." : "Try Driver Demo"}
               </button>
               <button
                 type="button"
@@ -205,7 +296,9 @@ export default function Login({ onAuth, initialMode = "login" }) {
             <div className="rounded-3xl bg-[#f4f8f8] p-7 text-slate-900 shadow-card sm:p-8">
               <div className="mb-5 space-y-1.5">
                 <h2 className="text-2xl font-extrabold tracking-tight text-slate-900">
-                  {mode === "login"
+                  {mode === "forgot"
+                    ? "Reset password"
+                    : mode === "login"
                     ? "Access live cockpit"
                     : "Create driver account"}
                 </h2>
@@ -227,6 +320,8 @@ export default function Login({ onAuth, initialMode = "login" }) {
                   type="button"
                   onClick={() => {
                     setMode("login");
+                    setTwoFA(null);
+                    setOtpCode("");
                     setError("");
                   }}
                   className={`flex-1 rounded-lg py-2 text-xs font-bold transition ${
@@ -241,6 +336,8 @@ export default function Login({ onAuth, initialMode = "login" }) {
                   type="button"
                   onClick={() => {
                     setMode("register");
+                    setTwoFA(null);
+                    setOtpCode("");
                     setError("");
                   }}
                   className={`flex-1 rounded-lg py-2 text-xs font-bold transition ${
@@ -260,7 +357,127 @@ export default function Login({ onAuth, initialMode = "login" }) {
                 </div>
               )}
 
-              <form onSubmit={handleSubmit} className="space-y-3.5">
+              <form onSubmit={twoFA ? handleVerify2FA : handleSubmit} className="space-y-3.5">
+                {twoFA ? (
+                  <>
+                    <div className="rounded-xl border border-teal-200 bg-teal-50 p-3 text-xs text-teal-900">
+                      <p className="font-bold">
+                        {twoFA.purpose === "register"
+                          ? "Verify Email to Complete Registration"
+                          : twoFA.purpose === "reset_password"
+                          ? "Reset Password with Email OTP"
+                          : "Two-Step Email Verification"}
+                      </p>
+                      <p className="mt-0.5 text-teal-800">
+                        We sent a 6-digit verification code to{" "}
+                        <strong>{twoFA.masked_email}</strong>. Please check your
+                        inbox (and Spam folder) and enter the code below
+                        {twoFA.purpose === "reset_password"
+                          ? " along with your new password."
+                          : "."}
+                      </p>
+                    </div>
+
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-slate-700">
+                        6-digit verification code <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        required
+                        autoFocus
+                        value={otpCode}
+                        onChange={(e) =>
+                          setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))
+                        }
+                        placeholder="000000"
+                        className="input-light text-center font-mono text-xl font-bold tracking-[0.4em]"
+                      />
+                    </div>
+
+                    {twoFA.purpose === "reset_password" && (
+                      <div>
+                        <label className="mb-1 block text-xs font-semibold text-slate-700">
+                          New password <span className="text-rose-500">*</span>
+                        </label>
+                        <div className="relative">
+                          <Lock className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                          <input
+                            type={showPassword ? "text" : "password"}
+                            required
+                            minLength={6}
+                            value={newPassword}
+                            onChange={(e) => setNewPassword(e.target.value)}
+                            placeholder="Enter new password (min 6 chars)"
+                            className="input-light pl-10 pr-10"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setShowPassword((v) => !v)}
+                            className="absolute right-3 top-3 text-slate-400 hover:text-slate-700"
+                            aria-label={showPassword ? "Hide password" : "Show password"}
+                          >
+                            {showPassword ? (
+                              <EyeOff className="h-4 w-4" />
+                            ) : (
+                              <Eye className="h-4 w-4" />
+                            )}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={
+                        loading ||
+                        otpCode.length !== 6 ||
+                        (twoFA.purpose === "reset_password" && newPassword.length < 6)
+                      }
+                      className="mt-1 flex w-full items-center justify-center gap-2 rounded-xl bg-teal-500 py-3.5 text-sm font-bold text-white shadow-lg shadow-teal-500/25 transition hover:bg-teal-600 disabled:opacity-60"
+                    >
+                      {loading
+                        ? "Verifying..."
+                        : twoFA.purpose === "register"
+                          ? "Verify & Complete Registration"
+                          : twoFA.purpose === "reset_password"
+                          ? "Verify OTP & Access Account"
+                          : "Verify & Sign In"}
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+
+                    <div className="flex items-center justify-between pt-1 text-xs">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTwoFA(null);
+                          setOtpCode("");
+                          setNewPassword("");
+                          setError("");
+                          if (twoFA.purpose === "reset_password") {
+                            setMode("login");
+                          }
+                        }}
+                        className="font-semibold text-slate-600 hover:text-slate-900"
+                      >
+                        &larr; {twoFA.purpose === "register" ? "Back to registration" : "Back to login"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={loading || resendWait > 0}
+                        onClick={handleResend2FA}
+                        className="font-semibold text-teal-700 hover:text-teal-800 disabled:text-slate-400"
+                      >
+                        {resendWait > 0
+                          ? `Resend in ${resendWait}s`
+                          : "Resend code"}
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                <>
                 {mode === "register" && (
                   <>
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -269,14 +486,14 @@ export default function Login({ onAuth, initialMode = "login" }) {
                           Full name <span className="text-rose-500">*</span>
                         </label>
                         <div className="relative">
-                          <User className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                          <User className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
                           <input
                             type="text"
                             required
                             value={form.full_name}
                             onChange={update("full_name")}
                             placeholder="Shaik Mohammad"
-                            className="input-light pl-9"
+                            className="input-light pl-10"
                           />
                         </div>
                       </div>
@@ -324,35 +541,74 @@ export default function Login({ onAuth, initialMode = "login" }) {
                     Email address <span className="text-rose-500">*</span>
                   </label>
                   <div className="relative">
-                    <Mail className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                    <Mail className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
                     <input
                       type="email"
                       required
                       value={form.email}
                       onChange={update("email")}
                       placeholder="driver@dms.local"
-                      className="input-light pl-9"
+                      className="input-light pl-10"
                     />
                   </div>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-slate-700">
-                    Password <span className="text-rose-500">*</span>
-                  </label>
-                  <div className="relative">
-                    <Lock className="absolute left-3 top-3 h-4 w-4 text-slate-400" />
-                    <input
-                      type="password"
-                      required
-                      minLength={6}
-                      value={form.password}
-                      onChange={update("password")}
-                      placeholder="Enter your password"
-                      className="input-light pl-9"
-                    />
+                {mode !== "forgot" && (
+                  <div>
+                    <div className="mb-1 flex items-center justify-between">
+                      <label className="block text-xs font-semibold text-slate-700">
+                        Password <span className="text-rose-500">*</span>
+                      </label>
+                      {mode === "login" && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMode("forgot");
+                            setError("");
+                            setTwoFA(null);
+                            setOtpCode("");
+                            setNewPassword("");
+                          }}
+                          className="text-xs font-semibold text-teal-700 hover:text-teal-800"
+                        >
+                          Forgot password?
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <Lock className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                      <input
+                        type={showPassword ? "text" : "password"}
+                        required
+                        minLength={6}
+                        value={form.password}
+                        onChange={update("password")}
+                        placeholder="Enter your password"
+                        className="input-light pl-10 pr-10"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((v) => !v)}
+                        className="absolute right-3 top-3 text-slate-400 hover:text-slate-700"
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                      >
+                        {showPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
                   </div>
-                </div>
+                )}
+
+                {mode === "forgot" && (
+                  <p className="rounded-xl border border-teal-200 bg-teal-50 px-3 py-2 text-xs text-teal-800">
+                    Enter your registered email address. We will send a 6-digit OTP to
+                    verify your identity so you can reset your password and access your
+                    account.
+                  </p>
+                )}
 
                 {mode === "login" && (
                   <div>
@@ -363,7 +619,7 @@ export default function Login({ onAuth, initialMode = "login" }) {
                       <button
                         type="button"
                         onClick={() =>
-                          fillDemo("driver@dms.local", "Driver@123", "driver")
+                          quickLogin("driver@dms.local", "Driver@123")
                         }
                         className="rounded-xl border border-slate-300 bg-white py-2 text-xs font-semibold text-slate-700 transition hover:border-teal-500 hover:text-teal-700"
                       >
@@ -372,13 +628,16 @@ export default function Login({ onAuth, initialMode = "login" }) {
                       <button
                         type="button"
                         onClick={() =>
-                          fillDemo("admin@dms.local", "Admin@123", "admin")
+                          quickLogin("admin@dms.local", "Admin@123")
                         }
                         className="rounded-xl border border-slate-300 bg-white py-2 text-xs font-semibold text-slate-700 transition hover:border-teal-500 hover:text-teal-700"
                       >
                         Admin Demo
                       </button>
                     </div>
+                    <p className="mt-2 text-[11px] text-slate-500">
+                      Driver: <code>driver@dms.local</code> / <code>Driver@123</code> &bull; Admin: <code>admin@dms.local</code> / <code>Admin@123</code>
+                    </p>
                   </div>
                 )}
 
@@ -388,12 +647,33 @@ export default function Login({ onAuth, initialMode = "login" }) {
                   className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-teal-500 py-3.5 text-sm font-bold text-white shadow-lg shadow-teal-500/25 transition hover:bg-teal-600 active:scale-[0.98] disabled:opacity-60"
                 >
                   {loading
-                    ? "Signing in..."
+                    ? mode === "forgot"
+                      ? "Sending OTP..."
+                      : "Signing in..."
+                    : mode === "forgot"
+                    ? "Send Reset OTP"
                     : mode === "login"
                     ? "Launch Live Monitor"
                     : "Create Account & Launch"}
                   <ArrowRight className="h-4 w-4" />
                 </button>
+
+                {mode === "forgot" && (
+                  <div className="pt-1 text-center text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMode("login");
+                        setError("");
+                      }}
+                      className="font-semibold text-slate-600 hover:text-slate-900"
+                    >
+                      &larr; Back to login
+                    </button>
+                  </div>
+                )}
+                </>
+                )}
               </form>
 
               <p className="mt-4 text-center text-[11px] text-slate-500">

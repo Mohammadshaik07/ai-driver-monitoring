@@ -53,7 +53,9 @@ async function request(path, options = {}) {
     if (
       response.status === 401 &&
       !path.startsWith("/api/auth/login") &&
-      !path.startsWith("/api/auth/register")
+      !path.startsWith("/api/auth/register") &&
+      !path.startsWith("/api/auth/forgot-password") &&
+      !path.startsWith("/api/auth/reset-password")
     ) {
       clearAuthSession();
       window.dispatchEvent(new Event("dms:auth-expired"));
@@ -81,6 +83,38 @@ export const api = {
     request("/api/auth/register", {
       method: "POST",
       body: JSON.stringify(payload)
+    }),
+  verify2FA: (challenge_token, code) =>
+    request("/api/auth/verify-2fa", {
+      method: "POST",
+      body: JSON.stringify({ challenge_token, code })
+    }),
+  resend2FA: (challenge_token) =>
+    request("/api/auth/resend-2fa", {
+      method: "POST",
+      body: JSON.stringify({ challenge_token })
+    }),
+  forgotPassword: (email) =>
+    request("/api/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email })
+    }),
+  resetPassword: (challenge_token, code, new_password) =>
+    request("/api/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ challenge_token, code, new_password })
+    }),
+  requestEnable2FA: () =>
+    request("/api/auth/2fa/request-enable", { method: "POST" }),
+  confirmEnable2FA: (code) =>
+    request("/api/auth/2fa/confirm-enable", {
+      method: "POST",
+      body: JSON.stringify({ code })
+    }),
+  disable2FA: (password) =>
+    request("/api/auth/2fa/disable", {
+      method: "POST",
+      body: JSON.stringify({ password })
     }),
   me: () => request("/api/auth/me"),
 
@@ -130,6 +164,9 @@ export const api = {
     }),
   deleteContact: (id) =>
     request(`/api/drivers/me/contacts/${id}`, { method: "DELETE" }),
+  getEscalationStatus: () => request("/api/drivers/me/escalation-status"),
+  testEscalation: () =>
+    request("/api/drivers/me/test-escalation", { method: "POST" }),
   listDrivers: () => request("/api/drivers/"),
 
   // Live Monitoring

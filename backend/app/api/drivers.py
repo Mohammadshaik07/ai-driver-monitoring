@@ -184,6 +184,73 @@ def get_avatar(filename: str) -> FileResponse:
     return FileResponse(path)
 
 
+@router.get("/me/escalation-status")
+def get_escalation_status(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    from app.api.monitoring import alert_manager
+
+    profile = get_or_create_driver_profile(user, db)
+    return {
+        "channels": alert_manager.get_channel_status(),
+        "contacts_count": len(profile.emergency_contacts),
+        "critical_streak_threshold": alert_manager.critical_streak_threshold,
+        "critical_window_s": alert_manager.critical_window_s,
+    }
+
+
+@router.post("/me/test-escalation")
+def test_emergency_escalation(
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Send a clearly labeled test alert to the driver's saved emergency contacts."""
+    from app.api.monitoring import alert_manager
+    from app.risk_engine import TriggeredRiskEvent
+
+    profile = get_or_create_driver_profile(user, db)
+    if not profile.emergency_contacts:
+        raise HTTPException(
+            status_code=400,
+            detail="Add at least one emergency contact with phone or email first.",
+        )
+
+    contacts = [
+        {
+            "name": c.name,
+            "phone": c.phone,
+            "email": c.email,
+            "priority": c.priority,
+        }
+        for c in profile.emergency_contacts
+    ]
+    test_event = TriggeredRiskEvent(
+        category="cardiac_distress",
+        severity="CRITICAL",
+        risk_score=95.0,
+        confidence=1.0,
+        duration_seconds=5.0,
+        summary="TEST Emergency Escalation Alert (triggered manually from Profile)",
+        explanation={"test": True},
+        disclaimer="This is a manual test notification from AI Driver Monitoring.",
+    )
+    out = alert_manager.dispatch(
+        test_event,
+        driver_name=user.full_name,
+        emergency_contacts=contacts,
+        session_key="test-{0}".format(profile.id),
+        vehicle_id=profile.vehicle_id,
+        driver_phone=profile.phone,
+        force_escalate=True,
+    )
+    return {
+        "escalation_status": out["escalation_status"],
+        "delivery_logs": out["delivery_logs"],
+        "message": out["message"],
+    }
+
+
 @router.post("/me/contacts", response_model=EmergencyContactResponse, status_code=status.HTTP_201_CREATED)
 def add_emergency_contact(
     payload: EmergencyContactCreate,

@@ -212,6 +212,12 @@ export default function VideoFeed({
                 Light: {telemetry.lighting.condition}
               </span>
             )}
+            {telemetry?.lighting?.enhancement_applied &&
+              telemetry.lighting.enhancement_applied !== "none" && (
+                <span className="rounded-full border border-teal-400/50 bg-teal-950/80 px-2.5 py-1 text-[11px] font-semibold text-teal-300 backdrop-blur">
+                  Night Boost ON
+                </span>
+              )}
             <span className="rounded-full border border-white/10 bg-black/65 px-2.5 py-1 font-mono text-[11px] text-slate-300 backdrop-blur">
               #{frameCount}
             </span>

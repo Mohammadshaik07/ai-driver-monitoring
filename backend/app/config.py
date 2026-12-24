@@ -4,6 +4,16 @@ import os
 from dataclasses import dataclass, field
 from typing import List
 
+try:
+    from dotenv import load_dotenv  # type: ignore
+
+    _ENV_PATH = os.path.abspath(
+        os.path.join(os.path.dirname(__file__), "../../.env")
+    )
+    load_dotenv(_ENV_PATH, override=False)
+except Exception:
+    pass
+
 
 def _env_bool(name: str, default: bool = False) -> bool:
     raw = os.getenv(name)

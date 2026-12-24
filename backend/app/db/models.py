@@ -26,6 +26,7 @@ class User(Base):
     full_name = Column(String(150), nullable=False)
     role = Column(String(32), default="driver", nullable=False)  # "driver" | "admin"
     is_active = Column(Boolean, default=True, nullable=False)
+    two_factor_enabled = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     driver_profile = sa_relationship(
@@ -146,3 +147,16 @@ class ModelMetric(Base):
     lighting_condition = Column(String(32), default="mixed", nullable=False)
     notes = Column(Text, default="", nullable=False)
     evaluated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class EmailOTP(Base):
+    __tablename__ = "email_otps"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(Integer, ForeignKey("users.id"), index=True, nullable=False)
+    code_hash = Column(String(128), nullable=False)
+    purpose = Column(String(32), default="login_2fa", nullable=False)  # login_2fa | enable_2fa
+    attempts = Column(Integer, default=0, nullable=False)
+    used = Column(Boolean, default=False, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)

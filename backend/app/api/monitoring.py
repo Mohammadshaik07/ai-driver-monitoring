@@ -45,14 +45,29 @@ def _persist_triggered_events(
     profile: DriverProfile,
     driver_name: str,
     triggered_events: List[Any],
+    session_key: str = "default",
+    timestamp: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
     contacts = [
-        {"name": c.name, "phone": c.phone, "email": c.email}
+        {
+            "name": c.name,
+            "phone": c.phone,
+            "email": c.email,
+            "priority": c.priority,
+        }
         for c in profile.emergency_contacts
     ]
     dispatched_alerts: List[Dict[str, Any]] = []
     for ev in triggered_events:
-        dispatch_out = alert_manager.dispatch(ev, driver_name, contacts)
+        dispatch_out = alert_manager.dispatch(
+            ev,
+            driver_name=driver_name,
+            emergency_contacts=contacts,
+            session_key=session_key,
+            timestamp=timestamp,
+            vehicle_id=profile.vehicle_id,
+            driver_phone=profile.phone,
+        )
         incident = Incident(
             session_id=session_obj.id if session_obj else None,
             driver_id=profile.id,
@@ -137,6 +152,7 @@ def stop_session(
     sess.ended_at = datetime.utcnow()
     db.commit()
     pipeline.reset_session("session-{0}".format(session_id))
+    alert_manager.reset_session("session-{0}".format(session_id))
     return {
         "session_id": sess.id,
         "status": sess.status,
@@ -193,7 +209,13 @@ def analyze_single_frame(
         TriggeredRiskEvent(**e) for e in result["risk"]["triggered_events"]
     ]
     alerts = _persist_triggered_events(
-        db, sess_obj, profile, user.full_name, triggered_objs
+        db,
+        sess_obj,
+        profile,
+        user.full_name,
+        triggered_objs,
+        session_key=sess_key,
+        timestamp=ts,
     )
     result["alerts"] = alerts
     result["capabilities"] = pipeline.get_capabilities()
@@ -280,7 +302,13 @@ async def monitor_websocket(websocket: WebSocket, session_id: int) -> None:
                 TriggeredRiskEvent(**e) for e in result["risk"]["triggered_events"]
             ]
             alerts = _persist_triggered_events(
-                db, sess_obj, profile, user.full_name, triggered_objs
+                db,
+                sess_obj,
+                profile,
+                user.full_name,
+                triggered_objs,
+                session_key=sess_key,
+                timestamp=ts,
             )
             result["type"] = "telemetry"
             result["alerts"] = alerts
@@ -304,4 +332,5 @@ async def monitor_websocket(websocket: WebSocket, session_id: int) -> None:
         except Exception:
             db.rollback()
         pipeline.reset_session("session-{0}".format(session_id))
+        alert_manager.reset_session("session-{0}".format(session_id))
         db.close()

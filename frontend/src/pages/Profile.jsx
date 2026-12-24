@@ -44,6 +44,8 @@ export default function Profile() {
   });
   const [saving, setSaving] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [escalationStatus, setEscalationStatus] = useState(null);
+  const [testingEsc, setTestingEsc] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
 
@@ -56,8 +58,12 @@ export default function Profile() {
   const load = async () => {
     setError("");
     try {
-      const data = await api.getProfile();
+      const [data, esc] = await Promise.all([
+        api.getProfile(),
+        api.getEscalationStatus().catch(() => null)
+      ]);
       setProfile(data);
+      setEscalationStatus(esc);
       broadcastAvatar(data.avatar_url || "");
       setForm({
         full_name: data.full_name || "",
@@ -156,6 +162,26 @@ export default function Profile() {
       setNotice("Emergency contact added.");
     } catch (err) {
       setError(err.message);
+    }
+  };
+
+  const handleTestEscalation = async () => {
+    setTestingEsc(true);
+    setError("");
+    setNotice("");
+    try {
+      const res = await api.testEscalation();
+      const summary = (res.delivery_logs || [])
+        .filter((l) => l.channel === "sms" || l.channel === "email")
+        .map((l) => `${l.channel.toUpperCase()} -> ${l.recipient}: ${l.status}`)
+        .join(" | ");
+      setNotice(
+        `Test escalation status: ${res.escalation_status}. ${summary || ""}`
+      );
+    } catch (err) {
+      setError(err.message || "Test escalation failed.");
+    } finally {
+      setTestingEsc(false);
     }
   };
 
@@ -457,6 +483,45 @@ export default function Profile() {
               Add Emergency Contact
             </button>
           </form>
+
+          {/* Escalation Status & Test */}
+          <div className="space-y-2.5 border-t border-cockpit-700/70 pt-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-slate-300">
+                Continuous Critical Auto-Escalation
+              </span>
+              <span className="rounded-full bg-teal-500/15 px-2.5 py-0.5 text-[10px] font-bold text-teal-300">
+                {escalationStatus
+                  ? `${escalationStatus.critical_streak_threshold} critical alerts / ${escalationStatus.critical_window_s}s`
+                  : "2 critical / 120s"}
+              </span>
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-400">
+              SMS:{" "}
+              <strong className="text-slate-200">
+                {escalationStatus?.channels?.sms || "checking..."}
+              </strong>{" "}
+              &bull; Email:{" "}
+              <strong className="text-slate-200">
+                {escalationStatus?.channels?.email || "checking..."}
+              </strong>
+              <br />
+              Configure <code className="text-teal-300">SMTP_*</code> and{" "}
+              <code className="text-teal-300">TWILIO_*</code> in{" "}
+              <code className="text-teal-300">.env</code> for real delivery;
+              otherwise alerts are logged honestly as <code>dry_run</code>.
+            </p>
+            <button
+              type="button"
+              disabled={testingEsc || !profile?.emergency_contacts?.length}
+              onClick={handleTestEscalation}
+              className="btn-secondary w-full text-xs"
+            >
+              {testingEsc
+                ? "Sending test alert..."
+                : "Send Test Alert to Emergency Contacts"}
+            </button>
+          </div>
         </div>
       </div>
     </div>

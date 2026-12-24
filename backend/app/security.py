@@ -10,6 +10,7 @@ import hashlib
 import hmac
 import json
 import os
+import secrets
 import time
 from typing import Any, Dict, Optional
 
@@ -112,3 +113,34 @@ def decode_access_token(token: str, secret_key: str) -> Optional[Dict[str, Any]]
         return payload
     except Exception:
         return None
+
+
+def generate_otp_code() -> str:
+    """Generate a cryptographically random 6-digit numeric OTP code."""
+    return "{0:06d}".format(secrets.randbelow(1000000))
+
+
+def hash_otp_code(code: str, secret_key: str) -> str:
+    """Compute HMAC-SHA256 digest for storing OTP codes securely."""
+    return hmac.new(
+        secret_key.encode("utf-8"),
+        str(code).strip().encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+
+def verify_otp_code(code: str, stored_hash: str, secret_key: str) -> bool:
+    """Constant-time verification of a 6-digit OTP against its stored hash."""
+    candidate = hash_otp_code(code, secret_key)
+    return hmac.compare_digest(candidate, str(stored_hash))
+
+
+def mask_email(email: str) -> str:
+    """Mask an email address for UI display (e.g. sh***@gmail.com)."""
+    try:
+        local, domain = email.split("@", 1)
+        if len(local) <= 2:
+            return local[0] + "***@" + domain
+        return local[:2] + "***@" + domain
+    except Exception:
+        return "***"

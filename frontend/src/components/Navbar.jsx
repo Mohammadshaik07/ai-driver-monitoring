@@ -4,6 +4,7 @@ import {
   Activity,
   History,
   LogOut,
+  Settings,
   ShieldCheck,
   UserCog,
   Video
@@ -123,6 +124,10 @@ export default function Navbar({ user, onLogout }) {
           <NavLink to="/profile" className={linkClass}>
             <UserCog className="h-4 w-4" />
             <span>Profile</span>
+          </NavLink>
+          <NavLink to="/settings" className={linkClass}>
+            <Settings className="h-4 w-4" />
+            <span>Settings</span>
           </NavLink>
           {user?.role === "admin" && (
             <NavLink to="/admin" className={linkClass}>
