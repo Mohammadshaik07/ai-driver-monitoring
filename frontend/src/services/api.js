@@ -23,8 +23,12 @@ export function clearAuthSession() {
   localStorage.removeItem("dms_user");
 }
 
-async function request(path, options = {}) {
+async function request(path, options = {}, _attempt = 0) {
   const token = getStoredToken();
+  const method = (options.method || "GET").toUpperCase();
+  const isSafeGet = method === "GET";
+  const maxRetries = isSafeGet ? 3 : 0;
+
   const headers = {
     "Content-Type": "application/json",
     ...(options.headers || {})
@@ -32,10 +36,24 @@ async function request(path, options = {}) {
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers
-  });
+
+  let response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers
+    });
+  } catch (networkErr) {
+    if (_attempt < maxRetries) {
+      await new Promise((r) => setTimeout(r, 600 * (_attempt + 1)));
+      return request(path, options, _attempt + 1);
+    }
+    const err = new Error(
+      "Unable to reach the backend server on port 8000. Run start.bat and try again."
+    );
+    err.status = 0;
+    throw err;
+  }
 
   if (response.status === 204) {
     return null;
@@ -49,6 +67,16 @@ async function request(path, options = {}) {
     data = { detail: text };
   }
 
+  // Retry transient proxy/startup 5xx errors on safe GET requests (e.g., while FastAPI boots)
+  const isTransient5xx =
+    response.status >= 500 &&
+    response.status <= 504 &&
+    (!data || !data.detail || !String(data.detail).trim());
+  if (isSafeGet && isTransient5xx && _attempt < maxRetries) {
+    await new Promise((r) => setTimeout(r, 600 * (_attempt + 1)));
+    return request(path, options, _attempt + 1);
+  }
+
   if (!response.ok) {
     if (
       response.status === 401 &&
@@ -60,9 +88,12 @@ async function request(path, options = {}) {
       clearAuthSession();
       window.dispatchEvent(new Event("dms:auth-expired"));
     }
+    const fallbackMsg =
+      response.status === 500 && (!data || !data.detail)
+        ? "Backend is starting up or unavailable (HTTP 500). Please wait a moment and refresh."
+        : `Request failed (${response.status})`;
     const message =
-      (data && (data.detail || data.message)) ||
-      `Request failed (${response.status})`;
+      (data && (data.detail || data.message)) || fallbackMsg;
     const error = new Error(message);
     error.status = response.status;
     throw error;

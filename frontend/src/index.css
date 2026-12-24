@@ -91,3 +91,69 @@
 .animate-popup-in {
   animation: popup-in 240ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
+
+@keyframes dms-eye-blink {
+  0%, 88%, 100% {
+    transform: scaleY(1);
+  }
+  94% {
+    transform: scaleY(0.1);
+  }
+}
+
+@keyframes dms-radar-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes dms-sway-tilt {
+  0%, 100% {
+    transform: rotate(-8deg);
+  }
+  50% {
+    transform: rotate(8deg);
+  }
+}
+
+@keyframes dms-ecg-flow {
+  from {
+    stroke-dashoffset: 240;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.dms-eye-blink {
+  transform-origin: center;
+  animation: dms-eye-blink 4.2s ease-in-out infinite;
+}
+
+.dms-radar-spin {
+  transform-origin: 24px 24px;
+  animation: dms-radar-spin 3.2s linear infinite;
+}
+
+.dms-radar-spin-fast {
+  transform-origin: 24px 24px;
+  animation: dms-radar-spin 1.3s linear infinite;
+}
+
+.dms-sway-tilt {
+  transform-origin: center bottom;
+  animation: dms-sway-tilt 1.4s ease-in-out infinite;
+}
+
+.dms-ecg-line {
+  stroke-dasharray: 240;
+  animation: dms-ecg-flow 2.8s linear infinite;
+}
+
+.dms-ecg-line-alert {
+  stroke-dasharray: 240;
+  animation: dms-ecg-flow 1.15s linear infinite;
+}

@@ -171,6 +171,9 @@ class AlcoholRiskDetector:
         self._pose_window: Deque[Tuple[float, float, float, float]] = deque()
         self._nose_x_window: Deque[Tuple[float, float]] = deque()
         self._container_hits: Deque[float] = deque()
+        self._yolo_frame_counter: int = 0
+        self._yolo_stride: int = 3
+        self._last_yolo_detections: List[ObjectDetection] = []
 
     @staticmethod
     def _resolve_file(raw_path: str, repo_root: str) -> str:
@@ -187,6 +190,8 @@ class AlcoholRiskDetector:
         self._pose_window.clear()
         self._nose_x_window.clear()
         self._container_hits.clear()
+        self._yolo_frame_counter = 0
+        self._last_yolo_detections = []
 
     def _run_onnx_yolov8(self, frame_bgr: Any) -> List[ObjectDetection]:
         """Run YOLOv8 ONNX inference through OpenCV DNN (handles (1, 84, 8400) layout)."""
@@ -296,6 +301,7 @@ class AlcoholRiskDetector:
         pose: Optional[Tuple[float, float, float]],
         nose_x_norm: Optional[float],
         timestamp: float,
+        is_fresh_yolo: bool = True,
     ) -> AlcoholRiskResult:
         """Fuse container sightings with pose-sway indicators (unit-testable)."""
         cutoff_30s = timestamp - 30.0
@@ -316,7 +322,7 @@ class AlcoholRiskDetector:
         has_any = len(container_detections) > 0
         has_high_conf = any(d.confidence >= 0.48 for d in container_detections)
         container_detected = has_high_conf or (has_any and len(self._container_hits) >= 1)
-        if has_any:
+        if is_fresh_yolo and has_any:
             self._container_hits.append(timestamp)
         while self._container_hits and self._container_hits[0] < cutoff_30s:
             self._container_hits.popleft()
@@ -366,41 +372,53 @@ class AlcoholRiskDetector:
         nose_x_norm: Optional[float],
         timestamp: float,
     ) -> AlcoholRiskResult:
-        """Run YOLO container detection and fuse with driver pose-sway stream."""
+        """Run YOLO container detection on an adaptive stride and fuse with sway stream."""
         detections: List[ObjectDetection] = []
+        is_fresh_yolo = False
         if self.yolo_available:
-            if self._model is not None:
-                height, width = frame_bgr.shape[:2]
-                results = self._model.predict(
-                    source=frame_bgr,
-                    conf=self.confidence_threshold,
-                    verbose=False,
-                )
-                for res in results:
-                    names = res.names
-                    boxes = res.boxes
-                    if boxes is None:
-                        continue
-                    for box in boxes:
-                        cls_id = int(box.cls[0].item())
-                        label = str(names.get(cls_id, "")).lower()
-                        if label not in CONTAINER_CLASS_NAMES:
+            # Adaptive stride: run every 2nd frame when a container was just seen, else every 3rd
+            active_stride = 2 if self._last_yolo_detections else self._yolo_stride
+            run_now = (self._yolo_frame_counter % active_stride) == 0
+            self._yolo_frame_counter += 1
+            if run_now:
+                is_fresh_yolo = True
+                if self._model is not None:
+                    height, width = frame_bgr.shape[:2]
+                    results = self._model.predict(
+                        source=frame_bgr,
+                        conf=self.confidence_threshold,
+                        verbose=False,
+                    )
+                    for res in results:
+                        names = res.names
+                        boxes = res.boxes
+                        if boxes is None:
                             continue
-                        conf = float(box.conf[0].item())
-                        x1, y1, x2, y2 = box.xyxy[0].tolist()
-                        detections.append(
-                            ObjectDetection(
-                                label=label,
-                                confidence=round(conf, 3),
-                                bbox_norm=[
-                                    round(max(0.0, x1 / float(width)), 4),
-                                    round(max(0.0, y1 / float(height)), 4),
-                                    round(min(1.0, x2 / float(width)), 4),
-                                    round(min(1.0, y2 / float(height)), 4),
-                                ],
+                        for box in boxes:
+                            cls_id = int(box.cls[0].item())
+                            label = str(names.get(cls_id, "")).lower()
+                            if label not in CONTAINER_CLASS_NAMES:
+                                continue
+                            conf = float(box.conf[0].item())
+                            x1, y1, x2, y2 = box.xyxy[0].tolist()
+                            detections.append(
+                                ObjectDetection(
+                                    label=label,
+                                    confidence=round(conf, 3),
+                                    bbox_norm=[
+                                        round(max(0.0, x1 / float(width)), 4),
+                                        round(max(0.0, y1 / float(height)), 4),
+                                        round(min(1.0, x2 / float(width)), 4),
+                                        round(min(1.0, y2 / float(height)), 4),
+                                    ],
+                                )
                             )
-                        )
-            elif self._onnx_net is not None:
-                detections = self._run_onnx_yolov8(frame_bgr)
+                elif self._onnx_net is not None:
+                    detections = self._run_onnx_yolov8(frame_bgr)
+                self._last_yolo_detections = detections
+            else:
+                detections = self._last_yolo_detections
 
-        return self.evaluate_signals(detections, pose, nose_x_norm, timestamp)
+        return self.evaluate_signals(
+            detections, pose, nose_x_norm, timestamp, is_fresh_yolo=is_fresh_yolo
+        )

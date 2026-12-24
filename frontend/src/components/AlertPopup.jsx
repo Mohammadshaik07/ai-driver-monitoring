@@ -1,5 +1,5 @@
 import React, { useEffect } from "react";
-import { AlertTriangle, Check, Info, Siren, Trash2, VolumeX, X } from "lucide-react";
+import { AlertTriangle, BellOff, Check, Info, Siren, Trash2, VolumeX, X } from "lucide-react";
 
 const POPUP_STYLES = {
   CRITICAL: {
@@ -8,8 +8,8 @@ const POPUP_STYLES = {
     badge: "bg-rose-500 text-white",
     bar: "bg-rose-500",
     iconColor: "text-rose-400",
-    glow: "shadow-[0_10px_30px_-6px_rgba(244,63,94,0.5)]",
-    autoMs: 0 // Stays pinned until cleared/acknowledged
+    glow: "shadow-[0_8px_24px_-6px_rgba(244,63,94,0.45)]",
+    autoMs: 12000 // Auto-dismisses after 12s so it never blocks the screen
   },
   HIGH: {
     border: "border-orange-500/75",
@@ -17,8 +17,8 @@ const POPUP_STYLES = {
     badge: "bg-orange-500 text-white",
     bar: "bg-orange-400",
     iconColor: "text-orange-300",
-    glow: "shadow-[0_10px_28px_-6px_rgba(249,115,22,0.4)]",
-    autoMs: 10000
+    glow: "shadow-[0_8px_22px_-6px_rgba(249,115,22,0.38)]",
+    autoMs: 7000
   },
   MEDIUM: {
     border: "border-amber-500/70",
@@ -26,8 +26,8 @@ const POPUP_STYLES = {
     badge: "bg-amber-400 text-slate-950",
     bar: "bg-amber-400",
     iconColor: "text-amber-300",
-    glow: "shadow-[0_10px_24px_-6px_rgba(245,158,11,0.35)]",
-    autoMs: 7500
+    glow: "shadow-[0_8px_20px_-6px_rgba(245,158,11,0.32)]",
+    autoMs: 5000
   },
   LOW: {
     border: "border-teal-400/60",
@@ -35,8 +35,8 @@ const POPUP_STYLES = {
     badge: "bg-teal-400 text-cockpit-950",
     bar: "bg-teal-400",
     iconColor: "text-teal-300",
-    glow: "shadow-[0_10px_22px_-6px_rgba(45,212,191,0.3)]",
-    autoMs: 5500
+    glow: "shadow-[0_8px_18px_-6px_rgba(45,212,191,0.28)]",
+    autoMs: 4000
   }
 };
 
@@ -170,16 +170,17 @@ export default function AlertPopup({
   onDismiss,
   onClearAll,
   onAcknowledge,
-  onMute
+  onMute,
+  onDisablePopups
 }) {
   if (!popups.length) return null;
 
   return (
     <div
-      className="pointer-events-none fixed right-4 top-20 z-[60] flex w-[min(90vw,320px)] flex-col gap-2"
+      className="pointer-events-none fixed bottom-4 right-4 z-[60] flex w-[min(88vw,285px)] flex-col-reverse gap-1.5"
       aria-live="assertive"
     >
-      {popups.map((popup) => (
+      {popups.slice(0, 2).map((popup) => (
         <PopupItem
           key={popup._popupId}
           popup={popup}
@@ -189,19 +190,30 @@ export default function AlertPopup({
         />
       ))}
 
-      {/* Clear All button directly under the popup stack */}
-      {onClearAll && popups.length > 1 && (
-        <div className="pointer-events-auto flex justify-end">
+      {/* Quick actions under the compact bottom-right popup stack */}
+      <div className="pointer-events-auto flex items-center justify-end gap-1.5">
+        {onDisablePopups && (
+          <button
+            type="button"
+            onClick={onDisablePopups}
+            className="inline-flex items-center gap-1 rounded-lg border border-cockpit-700 bg-cockpit-950/95 px-2.5 py-1 text-[10px] font-semibold text-slate-300 shadow-lg backdrop-blur transition hover:border-amber-400/50 hover:text-amber-200"
+            title="Hide floating popup notifications (inline alert banner remains active)"
+          >
+            <BellOff className="h-3 w-3" />
+            Disable Popups
+          </button>
+        )}
+        {onClearAll && popups.length > 1 && (
           <button
             type="button"
             onClick={onClearAll}
             className="inline-flex items-center gap-1 rounded-lg border border-cockpit-700 bg-cockpit-950/95 px-2.5 py-1 text-[10px] font-semibold text-slate-200 shadow-lg backdrop-blur transition hover:border-rose-500/50 hover:text-rose-200"
           >
             <Trash2 className="h-3 w-3" />
-            Clear All Popups ({popups.length})
+            Clear All ({popups.length})
           </button>
-        </div>
-      )}
+        )}
+      </div>
     </div>
   );
 }

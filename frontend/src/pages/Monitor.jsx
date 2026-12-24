@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import {
   Activity,
   Bell,
+  BellOff,
   Clock,
   Compass,
   Eye,
@@ -22,7 +23,9 @@ import AlertBanner from "../components/AlertBanner";
 import AlertPopup from "../components/AlertPopup";
 import { LiveTelemetryChart } from "../components/Charts";
 import DisclaimerBanner from "../components/DisclaimerBanner";
+import Driver3DAvatar from "../components/Driver3DAvatar";
 import RiskGauge from "../components/RiskGauge";
+import SafetyPrecautions from "../components/SafetyPrecautions";
 import VideoFeed from "../components/VideoFeed";
 import { api } from "../services/api";
 import {
@@ -30,7 +33,7 @@ import {
   stopAllAlerts,
   unlockAudio
 } from "../services/audioAlert";
-import { loadPreferences } from "../services/preferences";
+import { loadPreferences, savePreferences } from "../services/preferences";
 import { MonitorSocketClient } from "../services/ws";
 
 function StatusPill({ label, active, note }) {
@@ -165,6 +168,10 @@ export default function Monitor() {
   const frameIntervalRef = useRef(initialPrefs.frameIntervalMs);
   const jpegQualityRef = useRef(initialPrefs.jpegQuality);
 
+  const [popupsEnabled, setPopupsEnabled] = useState(
+    () => initialPrefs.popupsEnabled !== false
+  );
+  const popupsEnabledRef = useRef(initialPrefs.popupsEnabled !== false);
   const [osPopupEnabled, setOsPopupEnabled] = useState(
     () =>
       Boolean(initialPrefs.osPopups) &&
@@ -174,15 +181,36 @@ export default function Monitor() {
   );
   const [muted, setMuted] = useState(!initialPrefs.audioEnabled);
 
+  useEffect(() => {
+    popupsEnabledRef.current = popupsEnabled;
+    if (!popupsEnabled) {
+      setPopups([]);
+    }
+  }, [popupsEnabled]);
+
+  const togglePopups = useCallback((nextVal) => {
+    setPopupsEnabled((prev) => {
+      const enabled = typeof nextVal === "boolean" ? nextVal : !prev;
+      popupsEnabledRef.current = enabled;
+      savePreferences({ popupsEnabled: enabled });
+      if (!enabled) setPopups([]);
+      return enabled;
+    });
+  }, []);
+
   const pushPopups = useCallback((items) => {
     const stamped = items.map((item, idx) => ({
       ...item,
       _popupId: `${item.incident_id || Date.now()}-${idx}-${Math.random().toString(36).slice(2, 7)}`,
       timeLabel: new Date().toLocaleTimeString()
     }));
-    setPopups((prev) => [...stamped, ...prev].slice(0, 4));
+
+    if (popupsEnabledRef.current) {
+      setPopups((prev) => [...stamped, ...prev].slice(0, 2));
+    }
 
     if (
+      popupsEnabledRef.current &&
       typeof window !== "undefined" &&
       "Notification" in window &&
       Notification.permission === "granted"
@@ -485,11 +513,12 @@ export default function Monitor() {
   return (
     <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-6 sm:px-6">
       <AlertPopup
-        popups={popups}
+        popups={popupsEnabled ? popups : []}
         onDismiss={dismissPopup}
         onClearAll={() => setPopups([])}
         onAcknowledge={acknowledgePopup}
         onMute={() => stopAllAlerts()}
+        onDisablePopups={() => togglePopups(false)}
       />
       {/* Control Header */}
       <div className="panel flex flex-wrap items-center justify-between gap-4 px-5 py-4">
@@ -542,6 +571,30 @@ export default function Monitor() {
           >
             <FlipHorizontal2 className="h-4 w-4" />
             <span className="hidden sm:inline">Mirror</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => togglePopups()}
+            className={`btn-secondary px-3 py-2 text-xs ${
+              popupsEnabled
+                ? "border-teal-400/50 text-teal-300"
+                : "border-rose-500/40 text-rose-300"
+            }`}
+            title={
+              popupsEnabled
+                ? "Click to disable floating popup messages"
+                : "Popups disabled — click to re-enable"
+            }
+          >
+            {popupsEnabled ? (
+              <Bell className="h-4 w-4" />
+            ) : (
+              <BellOff className="h-4 w-4" />
+            )}
+            <span className="hidden sm:inline">
+              {popupsEnabled ? "Popups On" : "Popups Off"}
+            </span>
           </button>
 
           <button
@@ -694,7 +747,11 @@ export default function Monitor() {
 
           {/* Three Detector Panels */}
           <div className="grid gap-4 md:grid-cols-3">
-            <div className="panel-interactive space-y-3 p-4">
+            <div
+              className={`panel-interactive space-y-3 p-4 ${
+                d.eyes_closed ? "border-rose-500/50 shadow-glow-rose" : ""
+              }`}
+            >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-teal-400">
                   <Eye className="h-4 w-4" />
@@ -705,12 +762,47 @@ export default function Monitor() {
                 <span
                   className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                     d.eyes_closed
-                      ? "bg-rose-500/20 text-rose-300"
+                      ? "bg-rose-500/20 text-rose-300 animate-pulse"
                       : "bg-emerald-500/15 text-emerald-300"
                   }`}
                 >
                   {d.face_detected ? (d.eyes_closed ? "CLOSED" : "OPEN") : "IDLE"}
                 </span>
+              </div>
+              {/* Live Drowsiness Eye Blink Animation */}
+              <div className="flex items-center justify-between rounded-xl border border-cockpit-700/70 bg-cockpit-950/75 px-3 py-2">
+                <svg viewBox="0 0 80 34" className="h-8 w-20" aria-hidden="true">
+                  <g className={d.eyes_closed ? "" : "dms-eye-blink"}>
+                    <path
+                      d={
+                        d.eyes_closed
+                          ? "M6 17 Q40 20 74 17 Q40 20 6 17"
+                          : "M6 17 Q40 1 74 17 Q40 33 6 17 Z"
+                      }
+                      fill={d.eyes_closed ? "rgba(244,63,94,0.18)" : "rgba(45,212,191,0.12)"}
+                      stroke={d.eyes_closed ? "#fb7185" : "#2dd4bf"}
+                      strokeWidth="2"
+                      strokeLinejoin="round"
+                    />
+                    {!d.eyes_closed && (
+                      <>
+                        <circle cx="40" cy="17" r="7.5" fill="rgba(45,212,191,0.35)" stroke="#2dd4bf" strokeWidth="1.5" />
+                        <circle cx="40" cy="17" r="3.2" fill="#2dd4bf" />
+                        <circle cx="37.5" cy="14.5" r="1.2" fill="#ffffff" />
+                      </>
+                    )}
+                  </g>
+                </svg>
+                <div className="text-right">
+                  <p className={`text-[10px] font-bold uppercase tracking-wider ${
+                    d.eyes_closed ? "text-rose-300" : d.yawning ? "text-amber-300" : "text-teal-300"
+                  }`}>
+                    {d.eyes_closed ? "Eyes Closed" : d.yawning ? "Yawn Active" : "Eye Scan Live"}
+                  </p>
+                  <p className="text-[10px] text-slate-400">
+                    {d.face_detected ? "Tracking EAR/MAR" : "Standby blink"}
+                  </p>
+                </div>
               </div>
               <div className="space-y-2.5">
                 <MeterRow
@@ -744,7 +836,13 @@ export default function Monitor() {
               </div>
             </div>
 
-            <div className="panel-interactive space-y-3 p-4">
+            <div
+              className={`panel-interactive space-y-3 p-4 ${
+                a.container_detected || a.abnormal_behaviour
+                  ? "border-amber-500/50"
+                  : ""
+              }`}
+            >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-amber-400">
                   <Wine className="h-4 w-4" />
@@ -755,6 +853,38 @@ export default function Monitor() {
                 <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-bold text-amber-300">
                   {a.yolo_available ? "YOLO ON" : "SWAY ONLY"}
                 </span>
+              </div>
+              {/* Live Alcohol Risk Radar & Sway Animation */}
+              <div className="flex items-center justify-between rounded-xl border border-cockpit-700/70 bg-cockpit-950/75 px-3 py-2">
+                <svg viewBox="0 0 48 48" className="h-8 w-8 shrink-0" aria-hidden="true">
+                  <circle cx="24" cy="24" r="20" fill="rgba(245,158,11,0.06)" stroke="rgba(245,158,11,0.35)" strokeWidth="1.2" />
+                  <circle cx="24" cy="24" r="12" fill="none" stroke="rgba(245,158,11,0.22)" strokeWidth="1" strokeDasharray="3 3" />
+                  <g className={a.container_detected || a.abnormal_behaviour ? "dms-radar-spin-fast" : "dms-radar-spin"}>
+                    <path d="M24 24 L24 4 A20 20 0 0 1 41 14 Z" fill="rgba(245,158,11,0.32)" />
+                    <line x1="24" y1="24" x2="24" y2="4" stroke="#fbbf24" strokeWidth="1.5" />
+                  </g>
+                  <circle
+                    cx={a.container_detected ? 33 : 24}
+                    cy={a.container_detected ? 14 : 24}
+                    r={a.container_detected ? 3.2 : 2}
+                    fill={a.container_detected ? "#fbbf24" : "#f59e0b"}
+                    className={a.container_detected ? "animate-ping" : ""}
+                  />
+                </svg>
+                <div className={`text-right ${a.abnormal_behaviour ? "dms-sway-tilt" : ""}`}>
+                  <p className={`text-[10px] font-bold uppercase tracking-wider ${
+                    a.container_detected ? "text-amber-300" : a.abnormal_behaviour ? "text-orange-300" : "text-slate-300"
+                  }`}>
+                    {a.container_detected
+                      ? "Container Hit"
+                      : a.abnormal_behaviour
+                      ? "Sway Detected"
+                      : "Radar Scanning"}
+                  </p>
+                  <p className="text-[10px] text-slate-400">
+                    {a.yolo_available ? "YOLO + Pose Sway" : "Sway Analysis"}
+                  </p>
+                </div>
               </div>
               <div className="space-y-2.5">
                 <MeterRow
@@ -784,10 +914,14 @@ export default function Monitor() {
               </div>
             </div>
 
-            <div className="panel-interactive space-y-3 p-4">
+            <div
+              className={`panel-interactive space-y-3 p-4 ${
+                m.distress_flag ? "border-rose-500/55 shadow-glow-rose" : ""
+              }`}
+            >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2 text-rose-400">
-                  <HeartPulse className="h-4 w-4" />
+                  <HeartPulse className={`h-4 w-4 ${m.distress_flag ? "animate-ping" : "animate-pulse"}`} />
                   <h3 className="text-xs font-bold uppercase tracking-wider">
                     Medical Distress
                   </h3>
@@ -801,6 +935,38 @@ export default function Monitor() {
                 >
                   {m.distress_flag ? "ALERT" : "CLEAR"}
                 </span>
+              </div>
+              {/* Live ECG Pulse Wave Animation */}
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-cockpit-700/70 bg-cockpit-950/75 px-3 py-2">
+                <svg viewBox="0 0 120 30" className="h-8 flex-1" aria-hidden="true">
+                  <path
+                    d="M0 16 L22 16 L29 10 L35 22 L42 4 L49 26 L56 16 L76 16 L83 11 L89 20 L95 7 L101 23 L107 16 L120 16"
+                    fill="none"
+                    stroke="rgba(244,63,94,0.18)"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                  <path
+                    d="M0 16 L22 16 L29 10 L35 22 L42 4 L49 26 L56 16 L76 16 L83 11 L89 20 L95 7 L101 23 L107 16 L120 16"
+                    fill="none"
+                    stroke={m.distress_flag ? "#fb7185" : "#34d399"}
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className={m.distress_flag ? "dms-ecg-line-alert" : "dms-ecg-line"}
+                  />
+                </svg>
+                <div className="text-right shrink-0">
+                  <p className={`text-[10px] font-bold uppercase tracking-wider ${
+                    m.distress_flag ? "text-rose-300" : "text-emerald-300"
+                  }`}>
+                    {m.distress_flag ? "Distress Pulse" : "Posture Clear"}
+                  </p>
+                  <p className="text-[10px] text-slate-400">
+                    {m.distress_flag ? "Check driver" : "Monitoring"}
+                  </p>
+                </div>
               </div>
               <div className="space-y-2.5">
                 <MeterRow
@@ -854,6 +1020,20 @@ export default function Monitor() {
             drowsinessScore={r.drowsiness_score}
             alcoholScore={r.alcohol_risk_score}
             distressScore={r.distress_score}
+          />
+
+          <Driver3DAvatar
+            yaw={d.yaw}
+            pitch={d.pitch}
+            roll={d.roll}
+            ear={d.ear}
+            mar={d.mar}
+            eyesClosed={Boolean(d.eyes_closed)}
+            yawning={Boolean(d.yawning)}
+            lateralCollapse={Boolean(m.lateral_collapse)}
+            containerDetected={Boolean(a.container_detected)}
+            severity={r.severity}
+            available={Boolean(d.face_detected)}
           />
 
           <HeadPoseCompass
@@ -979,6 +1159,8 @@ export default function Monitor() {
           </div>
         </div>
       </div>
+
+      <SafetyPrecautions />
 
       <DisclaimerBanner />
     </div>

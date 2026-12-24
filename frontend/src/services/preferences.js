@@ -10,6 +10,7 @@ export const DEFAULT_PREFERENCES = {
   audioEnabled: true,
   voiceEnabled: true,
   volume: 0.8,
+  popupsEnabled: true,
   osPopups: false
 };
 
